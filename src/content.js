@@ -220,15 +220,17 @@
 
   function isValidDescEl(el) {
     if (!el) return false;
+    // 严格排除标题、链接与隐藏菜单：绝不能把可点击的仓库标题链接当成简介隐藏掉
     if (
       el.closest(
-        ".ghzh-widget, details, details-menu, details-dialog, include-fragment, dialog, modal-dialog, [hidden], .d-none, .js-toggler-container, .js-social-form, .js-user-list-menu-content, [role='menu'], [role='dialog']"
+        ".ghzh-widget, a, h1, h2, h3, h4, .search-title, [data-testid='repo-name'], details, details-menu, details-dialog, include-fragment, dialog, modal-dialog, [hidden], .d-none, .js-toggler-container, .js-social-form, .js-user-list-menu-content, [role='menu'], [role='dialog']"
       )
     ) {
       return false;
     }
     const txt = (el.innerText || el.textContent || "").trim();
     if (!txt || txt.length < 2) return false;
+    if (/^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(txt)) return false;
     if (IGNORED_DESC_RE.test(txt)) return false;
     return true;
   }
@@ -237,14 +239,13 @@
     if (!container) return { pageDesc: "", descEl: null, topics: [] };
     let pageDesc = "";
     let descEl = null;
-    // 严格按优先级查找真实仓库简介（兼容传统 <p> 与新版 React /repos <span>/<div> 简介）
+    // 严格按优先级查找真实仓库简介（移除 .search-match，避免搜索页误抓仓库标题链接！）
     const descSelectors = [
       "p[itemprop='description']",
       "[data-testid='repo-description']",
       "[data-testid*='description']",
       "[class*='Description']",
       "[class*='description']",
-      ".search-match",
       "p.col-9",
       "p.f4.my-3",
       "p.d-inline-block.color-fg-muted",
@@ -329,9 +330,9 @@
       return widget;
     }
 
-    // 在纯中文模式下，如果卡片已经给出中文用途，隐藏下方原始英文简介（保留原中文简介以避免重复）
+    // 在纯中文模式下，仅隐藏纯文本原始英文简介，绝不隐藏任何包含链接或标题的元素
     const origIsChinese = data.rawDesc && /[\u4e00-\u9fff]/.test(data.rawDesc) && (data.rawDesc.match(/[\u4e00-\u9fff]/g) || []).length / Math.max(1, data.rawDesc.length) >= 0.35;
-    if (origDescEl) {
+    if (origDescEl && !origDescEl.closest("a, h1, h2, h3, h4, .search-title") && !origDescEl.querySelector("a[href]")) {
       if (settings.displayMode === "replace" && summary && !origIsChinese) {
         origDescEl.classList.add("ghzh-hidden-orig");
       } else {
@@ -353,10 +354,11 @@
     const summaryHtml =
       summary && !isDuplicateChinese ? `<div class="ghzh-summary">${escapeHtml(summary)}</div>` : "";
 
+    const repoHref = `https://github.com/${fullName}`;
     widget.innerHTML = `
       <div class="ghzh-card-top">
         <span class="ghzh-cat">${escapeHtml(cat)}</span>
-        <span class="ghzh-title">${escapeHtml(title)}</span>
+        <a class="ghzh-title" href="${escapeHtml(repoHref)}">${escapeHtml(title)}</a>
         <span class="ghzh-actions">
           <button type="button" class="ghzh-btn-mini" data-act="edit" title="自定义中文备注">改名</button>
           <button type="button" class="ghzh-btn-mini" data-act="refresh" title="重新翻译总结">刷新</button>

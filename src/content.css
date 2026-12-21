@@ -34,7 +34,13 @@
 .ghzh-title {
   font-size: 14px;
   font-weight: 700;
-  color: var(--fgColor-accent, #0969da);
+  color: var(--fgColor-accent, #0969da) !important;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ghzh-title:hover {
+  text-decoration: underline;
 }
 
 .ghzh-actions {

@@ -294,6 +294,15 @@ function isPollutedCache(entry, incomingDesc = "") {
   ) {
     return true;
   }
+  // 如果旧缓存把 owner/repo 仓库名误当成了简介（如 .search-match 误抓），自动失效重算
+  if (
+    !entry.custom &&
+    entry.rawDesc &&
+    (/^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(entry.rawDesc.trim()) ||
+      entry.rawDesc.trim().toLowerCase() === (entry.fullName || "").toLowerCase())
+  ) {
+    return true;
+  }
   // 如果旧缓存是“未填写简介直译”，但现在页面上拿到了真实简介，自动失效重算
   if (
     !entry.custom &&
