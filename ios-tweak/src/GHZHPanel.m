@@ -1,5 +1,6 @@
 #import "GHZHPanel.h"
 #import "GHZHTranslator.h"
+#import "GHZHUIHook.h"
 #import <UIKit/UIKit.h>
 
 @interface GHZHPanel ()
@@ -113,11 +114,26 @@
 
     GHZHConfig *cfg = [GHZHConfig shared];
     NSUInteger cacheNum = [[GHZHTranslator shared] cacheCount];
-    NSString *msg = [NSString stringWithFormat:@"v1.3.0 (TrollStore arm64)\n当前引擎：%@ · 已缓存 %lu 条\n（三指双击任意位置可随时唤出此面板）",
+    NSString *msg = [NSString stringWithFormat:@"v1.3.1 (TrollStore arm64)\n当前引擎：%@ · 已缓存 %lu 条\n（三指双击任意位置可随时唤出此面板）",
                      [cfg.engine isEqualToString:@"llm"] ? @"自定义大模型" : @"免费三重容灾",
                      (unsigned long)cacheNum];
 
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"GitHub 全中文视界" message:msg preferredStyle:UIAlertControllerStyleActionSheet];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"立即扫描翻译当前屏幕"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *a) {
+        NSUInteger n = [GHZHUIHook scanAndTranslateVisibleViewsInWindow:[self activeKeyWindow]];
+        [self showToast:[NSString stringWithFormat:@"已扫描 %lu 个可见文本/网页视图", (unsigned long)n]];
+    }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"复制当前页视图诊断（用于补齐漏译）"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *a) {
+        NSString *report = [GHZHUIHook collectDiagnosticReportForWindow:[self activeKeyWindow]];
+        [UIPasteboard generalPasteboard].string = report;
+        [self showToast:@"视图诊断已复制到剪贴板，发给开发者即可精准适配"];
+    }]];
 
     [sheet addAction:[UIAlertAction actionWithTitle:(cfg.enabled ? @"总开关：已开启（点此暂停）" : @"总开关：已暂停（点此开启）")
                                               style:UIAlertActionStyleDefault

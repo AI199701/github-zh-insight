@@ -12,7 +12,7 @@
             @"All issues": @"全部议题",
             @"All pull requests": @"全部拉取请求",
             @"All repositories": @"全部仓库",
-            @"Copilot": @"AI 编程助手 (Copilot)",
+            @"Copilot": @"AI 助手",
             @"Your Copilot": @"我的 AI 助手",
             @"MCP registry": @"MCP 工具市场",
             @"MCP Registry": @"MCP 工具市场",
@@ -597,6 +597,8 @@
         else if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) enCount++;
     }
     if (enCount < 3) return NO;
+    // 防止二次误译已包含中文词典译文的短标签（如“AI 编程助手 (Copilot)”）
+    if (zhCount >= 2 && (double)zhCount / (double)(zhCount + enCount) >= 0.25) return NO;
     if ((double)zhCount / (double)t.length >= 0.35) return NO;
 
     // 跳过 URL、命令、owner/repo、单单词用户名、文件名、版本号、commit 哈希、搜索语法、常见编程语言名

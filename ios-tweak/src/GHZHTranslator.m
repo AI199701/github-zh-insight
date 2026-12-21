@@ -56,6 +56,9 @@ static NSString * const kGHZHDefaultsKey = @"com.ai199701.ghzh.settings.v1";
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, assign) BOOL flushScheduled;
 @property (nonatomic, assign) BOOL saveScheduled;
+@property (nonatomic, assign) NSUInteger statRequests;
+@property (nonatomic, assign) NSUInteger statSuccesses;
+@property (nonatomic, assign) NSUInteger statFailures;
 @end
 
 @implementation GHZHTranslator
@@ -142,6 +145,18 @@ static NSString * const kGHZHDefaultsKey = @"com.ai199701.ghzh.settings.v1";
         count = self.cache.count;
     });
     return count;
+}
+
+- (NSString *)statsSummary {
+    __block NSString *s = nil;
+    dispatch_sync(self.syncQueue, ^{
+        s = [NSString stringWithFormat:@"缓存=%lu 在线请求=%lu 成功=%lu 失败=%lu",
+             (unsigned long)self.cache.count,
+             (unsigned long)self.statRequests,
+             (unsigned long)self.statSuccesses,
+             (unsigned long)self.statFailures];
+    });
+    return s ?: @"";
 }
 
 - (void)clearCache {
@@ -252,12 +267,16 @@ static NSString * const kGHZHDefaultsKey = @"com.ai199701.ghzh.settings.v1";
 - (void)finishBatch:(NSArray<NSString *> *)originals results:(NSArray<NSString *> *)results {
     dispatch_async(self.syncQueue, ^{
         BOOL changed = NO;
+        self.statRequests += originals.count;
         for (NSUInteger i = 0; i < originals.count; i++) {
             NSString *orig = originals[i];
             NSString *tr = (i < results.count) ? results[i] : nil;
             if (tr.length > 0 && ![tr isEqualToString:orig]) {
                 self.cache[orig] = tr;
+                self.statSuccesses++;
                 changed = YES;
+            } else {
+                self.statFailures++;
             }
             NSArray<GHZHTranslateCallback> *cbs = [self.inflight[orig] copy];
             [self.inflight removeObjectForKey:orig];

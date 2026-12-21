@@ -27,6 +27,7 @@ typedef void (^GHZHTranslateCallback)(NSString * _Nullable translated);
 - (void)translateText:(NSString *)text completion:(GHZHTranslateCallback)completion;
 - (void)translateBatch:(NSArray<NSString *> *)texts completion:(void (^)(NSArray<NSString *> *results))completion;
 - (NSUInteger)cacheCount;
+- (NSString *)statsSummary;
 - (void)clearCache;
 @end
 
