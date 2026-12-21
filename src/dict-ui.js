@@ -427,7 +427,21 @@ window.GHZH_UI_EXACT = {
   "GitHub Apps": "GitHub 应用",
   "Usage": "使用量",
   "Billing": "计费",
-  "Getting started": "快速入门"
+  "Getting started": "快速入门",
+
+  // 个人主页贡献图与动态
+  "Contribution settings": "贡献图设置",
+  "Learn how we count contributions": "了解贡献统计规则",
+  "Less": "少",
+  "Seeing something unexpected? Take a look at the": "显示异常？可以查看",
+  "GitHub profile guide": "GitHub 个人主页指南",
+  "Jan": "1月", "Feb": "2月", "Mar": "3月", "Apr": "4月",
+  "May": "5月", "Jun": "6月", "Jul": "7月", "Aug": "8月",
+  "Sep": "9月", "Oct": "10月", "Nov": "11月", "Dec": "12月",
+  "Mon": "周一", "Tue": "周二", "Wed": "周三", "Thu": "周四", "Fri": "周五", "Sat": "周六", "Sun": "周日",
+  "January": "1月", "February": "2月", "March": "3月", "April": "4月",
+  "June": "6月", "July": "7月", "August": "8月", "September": "9月",
+  "October": "10月", "November": "11月", "December": "12月"
 };
 
 window.GHZH_UI_PATTERNS = [
@@ -466,6 +480,12 @@ window.GHZH_UI_PATTERNS = [
   [/^Good\s+morning,\s*(.+)$/i, "早上好，$1"],
   [/^Good\s+afternoon,\s*(.+)$/i, "下午好，$1"],
   [/^Good\s+evening,\s*(.+)$/i, "晚上好，$1"],
+  [/^(\d[\d,]*)\s+contributions?\s+in\s+the\s+last\s+year$/i, "过去一年共有 $1 次贡献"],
+  [/^(\d[\d,]*)\s+contributions?\s+in\s+(\d{4})$/i, "$2 年共有 $1 次贡献"],
+  [/^Created\s+(\d[\d,]*)\s+commits?\s+in\s+(\d[\d,]*)\s+repositor(?:y|ies)$/i, "在 $2 个仓库中提交了 $1 次代码"],
+  [/^Created\s+(\d[\d,]*)\s+repositor(?:y|ies)$/i, "新建了 $1 个仓库"],
+  [/^Opened\s+(\d[\d,]*)\s+pull\s+requests?\s+in\s+(\d[\d,]*)\s+repositor(?:y|ies)$/i, "在 $2 个仓库中发起了 $1 个拉取请求"],
+  [/^Opened\s+(\d[\d,]*)\s+issues?\s+in\s+(\d[\d,]*)\s+repositor(?:y|ies)$/i, "在 $2 个仓库中提出了 $1 个议题"],
   [/^\+\s*(\d+)\s+releases?$/i, "另有 $1 个版本"],
   [/^(.+?)\s+license$/i, "$1 开源协议"],
   [/^(\d[\d,\.]*[kKmM]?)\s+results?$/i, "共 $1 条结果"],
