@@ -868,29 +868,45 @@
     document.addEventListener("turbo:render", scheduleScan);
     document.addEventListener("pjax:end", scheduleScan);
 
-    // 鼠标移入按钮/链接时即时检查并翻译其关联的 tool-tip 或 title 悬浮说明
+    // 鼠标移入按钮/链接时即时检查并翻译其关联的 tool-tip、title、.tooltipped[aria-label] 或 data-tooltip 悬浮说明
     document.addEventListener(
       "pointerenter",
       (ev) => {
         if (!settings.enabled || !settings.enableFullAutoTranslate) return;
         const target = ev.target && ev.target.nodeType === 1 ? ev.target : null;
         if (!target || isInsideProtectedZone(target)) return;
-        const titleAttr = (target.getAttribute && target.getAttribute("title") || "").trim();
-        if (titleAttr && !target.dataset.ghzhTitleAttrDone && looksTranslatableEnglish(titleAttr)) {
-          target.dataset.ghzhTitleAttrDone = "1";
-          const hit = matchUiDict(titleAttr);
+
+        const translateAttr = (el, attrName) => {
+          const flag = "ghzhAttr_" + attrName.replace(/[^a-z]/gi, "");
+          if (el.dataset[flag]) return;
+          const val = (el.getAttribute && el.getAttribute(attrName) || "").trim();
+          if (!val || val.length > 120 || !looksTranslatableEnglish(val)) return;
+          el.dataset[flag] = "1";
+          const hit = matchUiDict(val);
           if (hit) {
-            target.setAttribute("title", hit);
+            el.setAttribute(attrName, hit);
           } else {
-            sendMsg({ type: "TRANSLATE_TEXT", text: titleAttr }).then((resp) => {
-              if (resp.ok && resp.translated) target.setAttribute("title", resp.translated);
+            sendMsg({ type: "TRANSLATE_TEXT", text: val }).then((resp) => {
+              if (resp.ok && resp.translated) el.setAttribute(attrName, resp.translated);
             });
           }
+        };
+
+        if (target.hasAttribute("title")) translateAttr(target, "title");
+        if (target.hasAttribute("data-tooltip")) translateAttr(target, "data-tooltip");
+        if (target.hasAttribute("aria-label") && (target.classList.contains("tooltipped") || target.matches("button, a, [role='button']"))) {
+          translateAttr(target, "aria-label");
         }
-        const tipId = target.getAttribute && target.getAttribute("aria-labelledby");
-        if (tipId) {
-          const tipEl = document.getElementById(tipId);
-          if (tipEl && tipEl.tagName === "TOOL-TIP") translateTooltipsAndMenus(tipEl.parentElement || document.body);
+
+        const describedIds = [
+          target.getAttribute && target.getAttribute("aria-labelledby"),
+          target.getAttribute && target.getAttribute("aria-describedby")
+        ].filter(Boolean);
+        for (const idList of describedIds) {
+          for (const tipId of idList.split(/\s+/)) {
+            const tipEl = document.getElementById(tipId);
+            if (tipEl) translateTooltipsAndMenus(tipEl.parentElement || document.body);
+          }
         }
       },
       true

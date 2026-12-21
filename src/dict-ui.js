@@ -355,7 +355,14 @@ window.GHZH_UI_EXACT = {
   "Recommended": "推荐",
   "Recently added": "最近上架",
   "Search for apps and actions": "搜索应用与工作流",
-  "Go to docs": "查看文档"
+  "Go to docs": "查看文档",
+  "View token usage": "查看 Token 用量",
+  "Send now": "立即发送",
+  "Send": "发送",
+  "Add context": "添加上下文",
+  "Attach": "添加附件",
+  "Select model": "选择模型",
+  "Switch model": "切换模型"
 };
 
 window.GHZH_UI_PATTERNS = [
