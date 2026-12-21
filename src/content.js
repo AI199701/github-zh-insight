@@ -480,7 +480,12 @@
         if (!fullName) return;
         const li = link.closest("li, div.py-2") || link.parentElement;
         if (!li || li.querySelector(".ghzh-widget")) return;
-        candidates.push({ hostEl: li, fullName, mode: "compact", pageDesc: "", topics: [] });
+        // 全局弹出抽屉 (<dialog>) 内直接渲染，避免固定定位容器不被 IntersectionObserver 触发
+        if (link.closest("dialog, [role='dialog']")) {
+          processRepoTarget(li, fullName, "compact", "", [], null, null);
+        } else {
+          candidates.push({ hostEl: li, fullName, mode: "compact", pageDesc: "", topics: [] });
+        }
       });
 
     // C. 仓库详情页顶部标题栏（兼容传统布局与新版 React 布局，直接在顶部渲染中文标题 + 一句话用途）
