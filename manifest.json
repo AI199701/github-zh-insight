@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GitHub 全中文视界",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "实时汉化 GitHub 全站导航与界面，并在仓库列表外部直接展示中文标题与一句话用途说明，不用点进去也能一眼看懂项目。",
   "permissions": [
     "storage"

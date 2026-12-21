@@ -497,22 +497,18 @@
         const repoSlug = fullName.split("/")[1].toLowerCase();
         // 只匹配真正展示仓库名的主链接，跳过头像/统计数字链接
         if (!linkText.includes(repoSlug)) return;
-        const row = link.closest("li, article, [class*='ListItem'], [class*='ItemRow'], div.border-bottom");
+        // 优先取外层 <li> / <article> / border-bottom 行容器，避免被内层 ListItemTitle 截断导致读不到下方简介
+        const row = link.closest("li, article, div.border-bottom") || link.closest("[class*='ListItem'], [class*='ItemRow']");
         if (!row || row.querySelector(".ghzh-widget")) return;
-        // 找到位于“标题+私有标签”整行容器下方作为锚点，保证卡片独占一整行、不被挤进标题和“私有”标签之间
-        let titleLine = link.closest("h1, h2, h3, h4") || link.parentElement;
-        while (
-          titleLine &&
-          titleLine.parentElement &&
-          titleLine.parentElement !== row &&
-          getComputedStyle(titleLine.parentElement).display.includes("flex") &&
-          getComputedStyle(titleLine.parentElement).flexDirection !== "column"
-        ) {
-          titleLine = titleLine.parentElement;
-        }
+        // 放在仓库标题与“私有/公开”标签的右侧（原位横排，绝不挤到最左边）
+        const headingWrap = link.closest("h1, h2, h3, h4") || link.parentElement;
+        const nextBadge = headingWrap && headingWrap.nextElementSibling && /私有|公开|Public|Private/i.test(headingWrap.nextElementSibling.textContent || "")
+          ? headingWrap.nextElementSibling
+          : null;
+        const anchorEl = nextBadge || headingWrap;
         const { pageDesc, descEl, topics } = extractCardDescAndTopics(row);
         seenReposOnPage.add(fullName);
-        candidates.push({ hostEl: row, anchorEl: titleLine, descEl, fullName, mode: "card", pageDesc, topics });
+        candidates.push({ hostEl: row, anchorEl, descEl, fullName, mode: "card", pageDesc, topics });
       });
     }
 

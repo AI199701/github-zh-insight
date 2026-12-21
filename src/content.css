@@ -1,14 +1,16 @@
 /* GitHub 全中文视界 - 自适应浅色/深色主题样式 */
 
 .ghzh-widget.ghzh-mode-card {
-  margin: 6px 0 8px 0;
-  padding: 8px 12px;
+  margin: 4px 0 6px 8px;
+  padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--borderColor-accent-muted, rgba(31, 111, 235, 0.35));
   background: var(--bgColor-accent-muted, rgba(56, 139, 253, 0.08));
   font-size: 13px;
   line-height: 1.5;
   color: var(--fgColor-default, inherit);
+  min-width: 240px;
+  max-width: 100%;
 }
 
 .ghzh-card-top {
