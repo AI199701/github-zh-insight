@@ -392,7 +392,42 @@ window.GHZH_UI_EXACT = {
   "Add context": "添加上下文",
   "Attach": "添加附件",
   "Select model": "选择模型",
-  "Switch model": "切换模型"
+  "Switch model": "切换模型",
+
+  // 设置页 (/settings) 完整侧栏与状态词典（防止 Disabled 误译）
+  "Enabled": "已启用",
+  "Disabled": "已禁用",
+  "Public profile": "公开资料",
+  "Account": "账号设置",
+  "Access": "访问与安全",
+  "Billing and licensing": "账单与许可证",
+  "Emails": "邮箱管理",
+  "Password and authentication": "密码与身份验证",
+  "Sessions": "登录会话",
+  "SSH and GPG keys": "SSH 与 GPG 密钥",
+  "Credentials": "访问凭据",
+  "Moderation": "互动与屏蔽管理",
+  "Code, planning, and automation": "代码、规划与自动化",
+  "Planning": "项目规划",
+  "Features": "功能特性",
+  "Policies": "策略设置",
+  "Agent secrets": "智能体密钥",
+  "Pages": "静态网页托管 (Pages)",
+  "Saved replies": "快捷回复模板",
+  "Code security": "代码安全",
+  "Integrations": "第三方集成",
+  "Applications": "授权应用",
+  "Scheduled reminders": "定时提醒",
+  "Archives": "日志与归档",
+  "Security log": "安全日志",
+  "Sponsorship log": "赞助记录",
+  "Developer settings": "开发者设置",
+  "Personal access tokens": "个人访问令牌",
+  "OAuth Apps": "OAuth 应用",
+  "GitHub Apps": "GitHub 应用",
+  "Usage": "使用量",
+  "Billing": "计费",
+  "Getting started": "快速入门"
 };
 
 window.GHZH_UI_PATTERNS = [

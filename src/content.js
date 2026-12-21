@@ -47,7 +47,7 @@
     if (!el || el.nodeType !== 1) return false;
     return Boolean(
       el.closest(
-        ".ghzh-widget, .ghzh-dock, .ghzh-inline-badge, .blob-code, .blob-wrapper, .react-code-text, .highlight, pre, code, .js-file-line-container, [data-testid='code-cell']"
+        ".ghzh-widget, .ghzh-dock, .ghzh-inline-badge, .ghzh-dir-hint, .blob-code, .blob-wrapper, .react-code-text, .highlight, pre, code, .js-file-line-container, [data-testid='code-cell'], .QueryBuilder, [class*='QueryBuilder'], [class*='SearchInput']"
       )
     );
   }
@@ -237,10 +237,13 @@
     if (!container) return { pageDesc: "", descEl: null, topics: [] };
     let pageDesc = "";
     let descEl = null;
-    // 严格按优先级查找真实仓库简介，绝不误抓登录态“星标分组下拉菜单”里的隐藏报错文案
+    // 严格按优先级查找真实仓库简介（兼容传统 <p> 与新版 React /repos <span>/<div> 简介）
     const descSelectors = [
       "p[itemprop='description']",
       "[data-testid='repo-description']",
+      "[data-testid*='description']",
+      "[class*='Description']",
+      "[class*='description']",
       ".search-match",
       "p.col-9",
       "p.f4.my-3",
@@ -250,13 +253,28 @@
     for (const sel of descSelectors) {
       const candidates = container.querySelectorAll(sel);
       for (const el of candidates) {
-        if (isValidDescEl(el)) {
+        if (isValidDescEl(el) && !el.querySelector("a[href]")) {
           pageDesc = (el.innerText || el.textContent || "").trim();
           descEl = el;
           break;
         }
       }
       if (pageDesc) break;
+    }
+    // 兜底适配新版 /repos 列表行：找行内独立的文本描述块（排除仓库名、私有标签、语言、更新时间）
+    if (!pageDesc) {
+      const blocks = container.querySelectorAll("div, span");
+      for (const el of blocks) {
+        if (el.childElementCount > 0 || !isValidDescEl(el)) continue;
+        if (el.closest("a, button, h1, h2, h3, h4, relative-time, .Label, [class*='Label']")) continue;
+        const t = (el.innerText || el.textContent || "").trim();
+        if (t.length < 8 || t.length > 400) continue;
+        if (/^(公开|私有|Public|Private|更新于|Updated|JavaScript|TypeScript|Python|Go|Rust)/i.test(t)) continue;
+        if (/^[\d\s,.\-·•]+$/.test(t)) continue;
+        pageDesc = t;
+        descEl = el;
+        break;
+      }
     }
     const topics = [];
     container.querySelectorAll("a.topic-tag, a[data-octo-click='topic_click']").forEach((a) => {
@@ -370,6 +388,9 @@
 
   async function processRepoTarget(hostEl, fullName, mode, pageDesc, topics, anchorEl = null, descEl = null) {
     if (!hostEl || hostEl.dataset.ghzhRepoProcessed === fullName) return;
+    // 防重复：同一列表项容器内已有该仓库卡片则直接跳过，绝不重复插入第二个“正在解析中文用途…”
+    const itemScope = hostEl.closest("li, article, [class*='ListItem'], [class*='ItemRow'], div.border-bottom") || hostEl;
+    if (itemScope.querySelector(`.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`)) return;
     hostEl.dataset.ghzhRepoProcessed = fullName;
 
     renderRepoWidget(hostEl, fullName, mode, {}, true, anchorEl, descEl);
@@ -464,7 +485,7 @@
         if (!linkText.includes(repoSlug)) return;
         const row = link.closest("li, article, [class*='ListItem'], [class*='ItemRow'], div.border-bottom");
         if (!row || row.querySelector(".ghzh-widget")) return;
-        const headingRow = link.closest("h1, h2, h3, h4, div") || link.parentElement;
+        const headingRow = link.closest("h1, h2, h3, h4") || link.parentElement?.parentElement || link.parentElement;
         const { pageDesc, descEl, topics } = extractCardDescAndTopics(row);
         seenReposOnPage.add(fullName);
         candidates.push({ hostEl: row, anchorEl: headingRow, descEl, fullName, mode: "card", pageDesc, topics });
@@ -723,14 +744,33 @@
         translatedTextNodes.add(cur);
         continue;
       }
-      let list = observedTextNodesMap.get(p);
+
+      // 关键修复：若当前已在可视区（含上下 260px 缓冲），直接入队翻译，彻底避开 Chromium IntersectionObserver 对 inline <span> 漏触发问题
+      const rect = p.getBoundingClientRect();
+      const inViewNow =
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.bottom >= -260 &&
+        rect.top <= (window.innerHeight || 900) + 260;
+
+      if (inViewNow) {
+        const text = (cur.nodeValue || "").trim();
+        translatedTextNodes.add(cur);
+        fullBatchQueue.push({ kind: "textnode", node: cur, text });
+        continue;
+      }
+
+      // 屏幕外节点挂到最近的块级容器上由 IntersectionObserver 滚入时再译
+      const observeHost = p.closest("a, button, li, div, p, h1, h2, h3, h4, td, th, label, section, article") || p;
+      let list = observedTextNodesMap.get(observeHost);
       if (!list) {
         list = [];
-        observedTextNodesMap.set(p, list);
-        autoTextObserver.observe(p);
+        observedTextNodesMap.set(observeHost, list);
+        autoTextObserver.observe(observeHost);
       }
       if (!list.includes(cur)) list.push(cur);
     }
+    scheduleBatchFlush();
 
     // 2. README / Markdown 长文档块级双语翻译（代码块严格保留原样）
     if (settings.enableReadmeAuto) {
