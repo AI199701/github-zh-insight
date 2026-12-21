@@ -471,11 +471,11 @@
       });
     }
 
-    // B. 首页左侧“常用仓库”列表 / 推荐仓库（紧凑行）
+    // B. 首页左侧“常用仓库”列表、全局左侧抽屉“常用仓库”与推荐仓库（紧凑行）
     document
-      .querySelectorAll("aside a[href], .dashboard-sidebar a[href], [aria-label='Explore repositories'] a[href]")
+      .querySelectorAll("aside a[href], .dashboard-sidebar a[href], [aria-label='Explore repositories'] a[href], dialog a[href], [role='dialog'] a[href], nav a[href]")
       .forEach((link) => {
-        if (link.closest(".ghzh-widget")) return;
+        if (link.closest(".ghzh-widget, header, .UnderlineNav")) return;
         const fullName = parseRepoFullName(link.getAttribute("href"));
         if (!fullName) return;
         const li = link.closest("li, div.py-2") || link.parentElement;
@@ -696,7 +696,7 @@
           return NodeFilter.FILTER_REJECT;
         }
         const a = p.closest("a[href]");
-        if (a && parseRepoFullName(a.getAttribute("href"))) {
+        if (a && (parseRepoFullName(a.getAttribute("href")) || a.getAttribute("data-hovercard-type") === "user" || a.getAttribute("data-hovercard-type") === "organization")) {
           return NodeFilter.FILTER_REJECT;
         }
         if (IGNORED_DESC_RE.test(raw)) return NodeFilter.FILTER_REJECT;
@@ -912,17 +912,35 @@
       true
     );
 
+    // 点击展开折叠菜单/手风琴/抽屉时延迟触发一次扫描（兼容仅移除 hidden 或修改 aria-expanded 的交互）
+    document.addEventListener(
+      "click",
+      () => {
+        if (settings.enabled) setTimeout(scheduleScan, 180);
+      },
+      true
+    );
+
     const mo = new MutationObserver((mutations) => {
       for (const m of mutations) {
+        if (m.type === "attributes") {
+          scheduleScan();
+          break;
+        }
         if (m.addedNodes && m.addedNodes.length > 0) {
           const first = m.addedNodes[0];
-          if (first.nodeType === 1 && first.classList?.contains("ghzh-widget")) continue;
+          if (first.nodeType === 1 && (first.classList?.contains("ghzh-widget") || first.classList?.contains("ghzh-dir-hint"))) continue;
           scheduleScan();
           break;
         }
       }
     });
-    mo.observe(document.body, { childList: true, subtree: true });
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "open", "aria-expanded"]
+    });
   }
 
   chrome.storage.onChanged.addListener((changes) => {
