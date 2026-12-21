@@ -40,10 +40,10 @@ Download release assets from the [Releases page](../../releases) or clone this r
    - Chrome / ego: `chrome://extensions`
    - Edge: `edge://extensions`
 2. Enable **Developer mode** in the top-right corner.
-3. Drag and drop `github-zh-insight-v1.2.4.crx` onto the page and confirm installation.
+3. Drag and drop `github-zh-insight-v1.2.5.crx` onto the page and confirm installation.
 
 ### Option 2: Unpacked Folder (Recommended for Development & Customization)
-1. Clone this repository, or download `github-zh-insight-v1.2.4.zip` and **extract it into a folder** containing `manifest.json`.
+1. Clone this repository, or download `github-zh-insight-v1.2.5.zip` and **extract it into a folder** containing `manifest.json`.
 2. Enable **Developer mode** on `chrome://extensions` (or `edge://extensions`), click **Load unpacked**, and select the extracted folder.
 
 > **Note on `.zip` Archives**: Chromium browsers do not natively accept dragging raw `.zip` files onto `chrome://extensions`. Extract the `.zip` first to load as a folder, or use the `.crx` file for single-file drag-and-drop installation.

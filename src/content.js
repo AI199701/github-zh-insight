@@ -47,7 +47,7 @@
     if (!el || el.nodeType !== 1) return false;
     return Boolean(
       el.closest(
-        ".ghzh-widget, .ghzh-dock, .ghzh-inline-badge, .ghzh-dir-hint, .blob-code, .blob-wrapper, .react-code-text, .highlight, pre, code, .js-file-line-container, [data-testid='code-cell'], .QueryBuilder, [class*='QueryBuilder'], [class*='SearchInput']"
+        ".ghzh-widget, .ghzh-dock, .ghzh-inline-badge, .ghzh-dir-hint, .blob-code, .blob-wrapper, .react-code-text, .highlight, pre, code, .js-file-line-container, [data-testid='code-cell'], .QueryBuilder, [class*='QueryBuilder'], [class*='SearchInput'], [role='combobox'], [contenteditable='true'], [data-testid*='search'], [data-testid*='filter-input']"
       )
     );
   }
@@ -286,8 +286,29 @@
   }
 
   function renderRepoWidget(hostEl, fullName, mode, data, isLoading = false, anchorEl = null, origDescEl = null) {
-    let widget = hostEl.querySelector(`.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`);
+    // 彻底去掉多余的“正在解析中文用途…”占位框：仅在解析完成有结果时渲染，或点击“刷新”时只更新原卡片文字
+    const scopeRoot = hostEl.closest("main, aside, dialog, [role='dialog']") || document.body;
+    let widget =
+      hostEl.querySelector(`.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`) ||
+      (mode === "card"
+        ? (hostEl.closest("li, article, [class*='ListItem'], [class*='ItemRow'], div.border-bottom") || hostEl).querySelector(
+            `.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`
+          )
+        : null);
+
+    if (isLoading) {
+      if (widget) {
+        const titleNode = widget.querySelector(".ghzh-title");
+        if (titleNode) titleNode.textContent = "正在刷新…";
+      }
+      return widget;
+    }
+
     if (!widget) {
+      // 同一区域（如 main 列表）防重复
+      if (mode === "card" && scopeRoot.querySelector(`.ghzh-widget.ghzh-mode-card[data-repo="${CSS.escape(fullName)}"]`)) {
+        return null;
+      }
       widget = document.createElement(mode === "compact" ? "span" : "div");
       widget.className = `ghzh-widget ghzh-mode-${mode}`;
       widget.dataset.repo = fullName;
@@ -296,11 +317,6 @@
       } else {
         hostEl.appendChild(widget);
       }
-    }
-
-    if (isLoading) {
-      widget.innerHTML = `<span class="ghzh-loading">正在解析中文用途…</span>`;
-      return widget;
     }
 
     const cat = data.category || "开源项目";
@@ -388,12 +404,12 @@
 
   async function processRepoTarget(hostEl, fullName, mode, pageDesc, topics, anchorEl = null, descEl = null) {
     if (!hostEl || hostEl.dataset.ghzhRepoProcessed === fullName) return;
-    // 防重复：同一列表项容器内已有该仓库卡片则直接跳过，绝不重复插入第二个“正在解析中文用途…”
+    // 防重复：同一列表项或主列表内已有该仓库卡片则直接跳过
     const itemScope = hostEl.closest("li, article, [class*='ListItem'], [class*='ItemRow'], div.border-bottom") || hostEl;
     if (itemScope.querySelector(`.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`)) return;
     hostEl.dataset.ghzhRepoProcessed = fullName;
 
-    renderRepoWidget(hostEl, fullName, mode, {}, true, anchorEl, descEl);
+    // 静默后台解析，解析完直接展示清晰中文用途卡片（不渲染多余的“正在解析中文用途…”占位框）
     const resp = await sendMsg({
       type: "ANALYZE_REPO",
       payload: { fullName, pageDesc, topics }
@@ -401,8 +417,6 @@
     if (resp.ok && resp.data) {
       renderRepoWidget(hostEl, fullName, mode, resp.data, false, anchorEl, descEl);
     } else {
-      const w = hostEl.querySelector(`.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`);
-      if (w) w.remove();
       delete hostEl.dataset.ghzhRepoProcessed;
     }
   }
@@ -485,10 +499,20 @@
         if (!linkText.includes(repoSlug)) return;
         const row = link.closest("li, article, [class*='ListItem'], [class*='ItemRow'], div.border-bottom");
         if (!row || row.querySelector(".ghzh-widget")) return;
-        const headingRow = link.closest("h1, h2, h3, h4") || link.parentElement?.parentElement || link.parentElement;
+        // 找到位于“标题+私有标签”整行容器下方作为锚点，保证卡片独占一整行、不被挤进标题和“私有”标签之间
+        let titleLine = link.closest("h1, h2, h3, h4") || link.parentElement;
+        while (
+          titleLine &&
+          titleLine.parentElement &&
+          titleLine.parentElement !== row &&
+          getComputedStyle(titleLine.parentElement).display.includes("flex") &&
+          getComputedStyle(titleLine.parentElement).flexDirection !== "column"
+        ) {
+          titleLine = titleLine.parentElement;
+        }
         const { pageDesc, descEl, topics } = extractCardDescAndTopics(row);
         seenReposOnPage.add(fullName);
-        candidates.push({ hostEl: row, anchorEl: headingRow, descEl, fullName, mode: "card", pageDesc, topics });
+        candidates.push({ hostEl: row, anchorEl: titleLine, descEl, fullName, mode: "card", pageDesc, topics });
       });
     }
 
@@ -617,7 +641,8 @@
     if (!t || t.length < 2 || t.length > 1500) return false;
     if (!/[A-Za-z]{2,}/.test(t)) return false;
     // 跳过看起来像 URL、命令、纯代码符号、文件名、版本号、邮箱、搜索语法或纯编程语言名
-    if (/^(https?:\/\/|git@|npm |pnpm |pip |python |node |docker |curl |v?\d+\.\d+|is:|in:|org:|user:|repo:|contributed-by:)/i.test(t)) return false;
+    if (/^(https?:\/\/|git@|npm |pnpm |pip |python |node |docker |curl |v?\d+\.\d+|is:|in:|org:|user:|repo:|contributed-by:|@me\b)/i.test(t)) return false;
+    if (/contributed-by:|@me\b/i.test(t)) return false;
     if (/^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(t)) return false;
     if (/^[a-z0-9_.-]+\.(js|ts|mjs|cjs|py|go|rs|java|cpp|c|h|md|json|yml|yaml|toml|xml|html|css|sh|bat|exe|zip|crx|png|jpg|svg)$/i.test(t)) return false;
     if (/^(JavaScript|TypeScript|Python|Rust|Go|Java|HTML|CSS|Shell|C\+\+|C#|PHP|Ruby|Swift|Kotlin|Dart|Vue|SCSS|Dockerfile|Makefile|JSON|YAML|Markdown|GitHub|Copilot|MIT|GPL|Apache)$/i.test(t)) return false;

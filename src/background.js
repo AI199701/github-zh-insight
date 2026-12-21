@@ -161,7 +161,7 @@ async function translateFree(text) {
   throw new Error("免费翻译服务暂时繁忙");
 }
 
-// 从翻译后的长句里提炼简短直观的“中文项目名”（8-22字左右）
+// 从翻译后的长句里提炼简短直观的“中文项目名”（8-24字，一眼看懂是什么项目）
 function buildShortZhTitle(repoName, zhSummary, topics = []) {
   const s = (zhSummary || "")
     .replace(/^这是一个|^一款|^一个|^开源的?|^免费的?/g, "")
@@ -170,15 +170,18 @@ function buildShortZhTitle(repoName, zhSummary, topics = []) {
     .trim();
 
   if (s) {
+    // 若包含冒号（如 "我TM在做电商呢：Windows 电商桌面工作台，集成..."），优先提炼核心定位词
+    const colonParts = s.split(/[：:]/).map((x) => x.trim()).filter(Boolean);
+    const coreText = colonParts.length >= 2 && colonParts[1].length >= 6 ? colonParts[1] : s;
     // 避开千位分隔符数字逗号（如 3,882）
-    const parts = s.split(/(?<!\d)[，,；;：:|｜—](?!\d)/).map((x) => x.trim()).filter(Boolean);
-    let head = parts[0] || s;
+    const parts = coreText.split(/(?<!\d)[，,；;|｜—](?!\d)/).map((x) => x.trim()).filter(Boolean);
+    let head = parts[0] || coreText;
     if (head.length < 7 && parts.length > 1) {
       head = `${head}，${parts[1]}`;
     }
-    if (head.length >= 4 && head.length <= 24) return head;
-    if (s.length <= 24) return s;
-    return head.slice(0, 22) + "…";
+    if (head.length >= 4 && head.length <= 26) return head;
+    if (coreText.length <= 26) return coreText;
+    return head.slice(0, 24) + "…";
   }
   if (topics.length > 0) {
     return `${repoName}（${topics.slice(0, 2).join("/")}）`;
@@ -282,23 +285,36 @@ async function summarizeRepoWithLLM(settings, { fullName, rawDesc, topics, readm
 const POLLUTED_TEXT_RE =
   /there was an error while loading|something went wrong|please reload this page|加载时出错|请重新加载此页面/i;
 
-function isPollutedCache(entry) {
+function isPollutedCache(entry, incomingDesc = "") {
   if (!entry) return false;
-  return (
+  if (
     POLLUTED_TEXT_RE.test(entry.zhTitle || "") ||
     POLLUTED_TEXT_RE.test(entry.zhSummary || "") ||
     POLLUTED_TEXT_RE.test(entry.rawDesc || "")
-  );
+  ) {
+    return true;
+  }
+  // 如果旧缓存是“未填写简介直译”，但现在页面上拿到了真实简介，自动失效重算
+  if (
+    !entry.custom &&
+    incomingDesc &&
+    incomingDesc.trim().length >= 4 &&
+    (!entry.rawDesc || /未填写简介|按项目名称直译/.test(entry.zhSummary || ""))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 async function analyzeRepo({ fullName, pageDesc = "", topics = [], forceRefresh = false }) {
   const key = CACHE_PREFIX_REPO + fullName.toLowerCase();
+  const cleanIncoming = (pageDesc || "").trim();
   if (!forceRefresh) {
     const cachedObj = await chrome.storage.local.get(key);
     const cached = cachedObj[key];
     if (
       cached &&
-      !isPollutedCache(cached) &&
+      !isPollutedCache(cached, cleanIncoming) &&
       (cached.custom || Date.now() - (cached.updatedAt || 0) < REPO_CACHE_TTL_MS)
     ) {
       return cached;
@@ -353,8 +369,8 @@ async function analyzeRepo({ fullName, pageDesc = "", topics = [], forceRefresh 
         const translatedSlug = await translateFree(spaced);
         zhTitle = translatedSlug || repoSlug;
         zhSummary = repoTopics.length
-          ? `围绕 ${repoTopics.slice(0, 3).join("、")} 的开源项目`
-          : "该仓库未填写简介，已按项目名称直译";
+          ? `围绕 ${repoTopics.slice(0, 3).join("、")} 的项目`
+          : "该仓库暂无公开简介（私有或未填写），可点右上角「改名」自定义用途备注";
       }
       result = { zhTitle, zhSummary, category };
     }
