@@ -115,30 +115,43 @@
     // 翻译悬浮提示（tool-tip / role="tooltip" / title / aria-label）
     translateTooltipsAndMenus(root);
 
-    // 翻译常见输入框 placeholder
-    root.querySelectorAll("input[placeholder]").forEach((inp) => {
+    // 翻译常见输入框 placeholder / data-placeholder（词典未命中的英文占位符自动调用翻译）
+    root.querySelectorAll("input[placeholder], textarea[placeholder], [data-placeholder]").forEach((inp) => {
       if (inp.dataset.ghzhPhDone) return;
-      const ph = inp.getAttribute("placeholder");
-      const hit = matchUiDict(ph || "");
+      const attr = inp.hasAttribute("placeholder") ? "placeholder" : "data-placeholder";
+      const ph = (inp.getAttribute(attr) || "").trim();
+      if (!ph) return;
+      const hit = matchUiDict(ph);
       if (hit) {
         inp.dataset.ghzhPhDone = "1";
-        inp.setAttribute("placeholder", hit);
+        inp.setAttribute(attr, hit);
+      } else if (settings.enableFullAutoTranslate && looksTranslatableEnglish(ph)) {
+        inp.dataset.ghzhPhDone = "1";
+        sendMsg({ type: "TRANSLATE_TEXT", text: ph }).then((resp) => {
+          if (resp.ok && resp.translated && resp.translated !== ph) {
+            inp.setAttribute(attr, resp.translated);
+          }
+        });
       }
     });
 
-    // 翻译 relative-time 相对时间（兼容 Shadow DOM 与原生 lang 属性）
+    // 翻译 relative-time 相对时间（兼容 Shadow DOM 与原生 lang 属性，去除多余的 "on "）
     root.querySelectorAll("relative-time").forEach((rt) => {
       if (rt.getAttribute("lang") !== "zh-CN") {
         rt.setAttribute("lang", "zh-CN");
       }
+      const cleanRel = (s) => {
+        const trimmed = s.replace(/^on\s+/i, "").trim();
+        return matchUiDict(trimmed) || trimmed;
+      };
       if (rt.shadowRoot && rt.shadowRoot.textContent) {
         const st = rt.shadowRoot.textContent.trim();
-        const hit = matchUiDict(st);
-        if (hit && hit !== st) rt.shadowRoot.textContent = hit;
+        const next = cleanRel(st);
+        if (next && next !== st) rt.shadowRoot.textContent = next;
       } else {
         const txt = (rt.textContent || "").trim();
-        const hit = matchUiDict(txt);
-        if (hit && hit !== txt) rt.textContent = hit;
+        const next = cleanRel(txt);
+        if (next && next !== txt) rt.textContent = next;
       }
     });
   }
@@ -425,7 +438,7 @@
       candidates.push({ hostEl: card, anchorEl, descEl, fullName, mode: "card", pageDesc, topics });
     });
 
-    // A2. 兜底扫描：如果某些页面列表改版未命中上述容器，直接从主内容区 h2/h3 仓库标题链接回溯卡片
+    // A2. 兜底扫描：主内容区 h2/h3 仓库标题链接
     document.querySelectorAll("main h2 a[href], main h3 a[href]").forEach((link) => {
       if (link.closest(".ghzh-widget, .markdown-body, #repository-container-header")) return;
       const fullName = parseRepoFullName(link.getAttribute("href"));
@@ -438,6 +451,25 @@
       seenReposOnPage.add(fullName);
       candidates.push({ hostEl: card, anchorEl, descEl, fullName, mode: "card", pageDesc, topics });
     });
+
+    // A3. 适配新版 React「全部仓库」(/repos) 与其他列表视图中的仓库行
+    if (/^\/(repos|stars|search|explore|trending)\b/i.test(location.pathname) || /[?&]tab=(repositories|stars)/i.test(location.search)) {
+      document.querySelectorAll("main a[href]").forEach((link) => {
+        if (link.closest(".ghzh-widget, .markdown-body, #repository-container-header, nav")) return;
+        const fullName = parseRepoFullName(link.getAttribute("href"));
+        if (!fullName || seenReposOnPage.has(fullName)) return;
+        const linkText = (link.innerText || "").replace(/\s+/g, "").toLowerCase();
+        const repoSlug = fullName.split("/")[1].toLowerCase();
+        // 只匹配真正展示仓库名的主链接，跳过头像/统计数字链接
+        if (!linkText.includes(repoSlug)) return;
+        const row = link.closest("li, article, [class*='ListItem'], [class*='ItemRow'], div.border-bottom");
+        if (!row || row.querySelector(".ghzh-widget")) return;
+        const headingRow = link.closest("h1, h2, h3, h4, div") || link.parentElement;
+        const { pageDesc, descEl, topics } = extractCardDescAndTopics(row);
+        seenReposOnPage.add(fullName);
+        candidates.push({ hostEl: row, anchorEl: headingRow, descEl, fullName, mode: "card", pageDesc, topics });
+      });
+    }
 
     // B. 首页左侧“常用仓库”列表 / 推荐仓库（紧凑行）
     document
@@ -548,18 +580,21 @@
     });
   }
 
-  // ==================== 3. 全页所见英文自动兜底翻译（按钮/简介/议题/文档正文） ====================
+  // ==================== 3. 全页地毯式英文自动兜底翻译（纯 TextNode 原地替换 UI，不破坏按钮排版；README 双语块） ====================
   let fullBatchQueue = [];
   let fullBatchTimer = null;
+  const translatedTextNodes = new WeakSet();
+  const observedTextNodesMap = new WeakMap();
 
   function looksTranslatableEnglish(text) {
     const t = (text || "").trim();
-    if (!t || t.length < 3 || t.length > 1500) return false;
+    if (!t || t.length < 2 || t.length > 1500) return false;
     if (!/[A-Za-z]{2,}/.test(t)) return false;
-    // 跳过看起来像 URL、命令、纯代码符号、文件名、版本号的文本
-    if (/^(https?:\/\/|git@|npm |pnpm |pip |python |node |docker |curl |v?\d+\.\d+)/i.test(t)) return false;
+    // 跳过看起来像 URL、命令、纯代码符号、文件名、版本号、邮箱、搜索语法或纯编程语言名
+    if (/^(https?:\/\/|git@|npm |pnpm |pip |python |node |docker |curl |v?\d+\.\d+|is:|in:|org:|user:|repo:|contributed-by:)/i.test(t)) return false;
     if (/^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(t)) return false;
     if (/^[a-z0-9_.-]+\.(js|ts|mjs|cjs|py|go|rs|java|cpp|c|h|md|json|yml|yaml|toml|xml|html|css|sh|bat|exe|zip|crx|png|jpg|svg)$/i.test(t)) return false;
+    if (/^(JavaScript|TypeScript|Python|Rust|Go|Java|HTML|CSS|Shell|C\+\+|C#|PHP|Ruby|Swift|Kotlin|Dart|Vue|SCSS|Dockerfile|Makefile|JSON|YAML|Markdown|GitHub|Copilot|MIT|GPL|Apache)$/i.test(t)) return false;
     const zh = (t.match(/[\u4e00-\u9fff]/g) || []).length;
     if (zh / t.length >= 0.35) return false;
     return true;
@@ -577,13 +612,18 @@
     if (!resp.ok || !Array.isArray(resp.translated)) return;
 
     for (let i = 0; i < items.length; i++) {
-      const { el, text, mode } = items[i];
+      const item = items[i];
       const tr = (resp.translated[i] || "").trim();
-      if (!tr || tr === text) continue;
-      if (mode === "replace" && el.childElementCount === 0) {
-        if (!el.dataset.ghzhOrigText) el.dataset.ghzhOrigText = text;
-        el.textContent = tr;
+      if (!tr || tr === item.text) continue;
+      if (item.kind === "textnode") {
+        // UI 文本节点原地替换：绝不在按钮/菜单里追加多余蓝框，完整保留图标与排版
+        const orig = item.node.nodeValue || "";
+        const leading = orig.match(/^\s*/)[0];
+        const trailing = orig.match(/\s*$/)[0];
+        item.node.nodeValue = leading + tr + trailing;
       } else {
+        // Markdown README 长文档块：在下方附加整洁的中文译文块
+        const el = item.el;
         if (el.querySelector(":scope > .ghzh-md-trans")) continue;
         const div = document.createElement("div");
         div.className = "ghzh-md-trans";
@@ -593,55 +633,103 @@
     }
   }
 
+  function scheduleBatchFlush() {
+    if (fullBatchQueue.length > 0 && !fullBatchTimer) {
+      fullBatchTimer = setTimeout(flushFullTranslateBatch, 110);
+    }
+  }
+
   const autoTextObserver = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         const el = entry.target;
         autoTextObserver.unobserve(el);
+
+        // A. 如果是挂在该容器下的待翻译 UI TextNodes
+        const tnList = observedTextNodesMap.get(el);
+        if (tnList && tnList.length) {
+          observedTextNodesMap.delete(el);
+          for (const node of tnList) {
+            if (translatedTextNodes.has(node)) continue;
+            const text = (node.nodeValue || "").trim();
+            if (!looksTranslatableEnglish(text) || IGNORED_DESC_RE.test(text)) continue;
+            translatedTextNodes.add(node);
+            fullBatchQueue.push({ kind: "textnode", node, text });
+          }
+          continue;
+        }
+
+        // B. Markdown README 块级元素
         if (el.dataset.ghzhAutoDone) continue;
         const text = (el.innerText || el.textContent || "").trim();
         if (!looksTranslatableEnglish(text)) continue;
         el.dataset.ghzhAutoDone = "1";
-        const isMarkdown = Boolean(el.closest(".markdown-body"));
-        const mode = isMarkdown && settings.displayMode === "bilingual" ? "bilingual" : (el.childElementCount === 0 && !isMarkdown ? "replace" : (settings.displayMode === "replace" && el.childElementCount === 0 ? "replace" : "bilingual"));
-        fullBatchQueue.push({ el, text, mode });
+        fullBatchQueue.push({ kind: "markdown", el, text });
       }
-      if (fullBatchQueue.length > 0 && !fullBatchTimer) {
-        fullBatchTimer = setTimeout(() => {
-          fullBatchTimer = null;
-          flushFullTranslateBatch();
-        }, 120);
-      }
+      scheduleBatchFlush();
     },
-    { rootMargin: "200px 0px" }
+    { rootMargin: "220px 0px" }
   );
 
   function scanVisibleEnglishElements() {
     if (!settings.enabled || !settings.enableFullAutoTranslate) return;
 
-    const selectors = [
-      // 仓库 About 简介、议题/PR 标题、Release 标题、首页/发现页英文文案、按钮、抽屉与菜单
-      ".BorderGrid-cell p",
-      ".Layout-sidebar p",
-      "aside p",
-      "main p:not(.ghzh-hidden-orig)",
-      "main h1, main h2, main h3, main h4",
-      "main button, main label, main th",
-      "a.Link--primary.v-align-middle",
-      ".js-issue-title",
-      ".markdown-title",
-      ".release-header a",
-      ".blankslate h3, .blankslate p",
-      "header nav a, header button, header span, .UnderlineNav-item span, .subnav-item",
-      "dialog span, dialog a, dialog button, dialog h1, dialog h2, dialog h3, dialog p",
-      "[role='dialog'] span, [role='dialog'] a, [role='dialog'] button",
-      "[role='menu'] span, [role='menu'] a, [role='menuitem'], anchored-position span, anchored-position a",
-      "nav [class*='ActionListItem-label'], aside [class*='ActionListItem-label'], [role='dialog'] [class*='ActionListItem-label']"
-    ];
+    // 1. 地毯式扫描整页所有非代码区的可见 UI 文本节点（侧边栏、按钮、下拉菜单、筛选栏、表格、弹窗、简介无死角覆盖）
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (translatedTextNodes.has(node)) return NodeFilter.FILTER_REJECT;
+        const raw = (node.nodeValue || "").trim();
+        if (!raw || raw.length < 2 || raw.length > 600) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p || SKIP_TAGS.has(p.tagName)) return NodeFilter.FILTER_REJECT;
+        if (isInsideProtectedZone(p)) return NodeFilter.FILTER_REJECT;
+        if (p.closest(".markdown-body, [hidden], .d-none, .js-user-list-menu-content, .ghzh-hidden-orig")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        // 保护仓库文件树文件名、用户名、分支名、commit 哈希、仓库 owner/repo 主链接
+        if (
+          p.closest(
+            ".react-directory-row-name-cell-large-screen, .react-directory-row-name-cell-small-screen, .vcard-names, #repo-title-component, [itemprop='author'], [data-testid='repo-name'], .branch-name, .commit-ref, .user-mention"
+          )
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        const a = p.closest("a[href]");
+        if (a && parseRepoFullName(a.getAttribute("href"))) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (IGNORED_DESC_RE.test(raw)) return NodeFilter.FILTER_REJECT;
+        if (!looksTranslatableEnglish(raw)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
 
+    let cur;
+    while ((cur = walker.nextNode())) {
+      const p = cur.parentElement;
+      if (!p) continue;
+      // 如果先命中词典则 0ms 原地替换
+      const dictHit = matchUiDict(cur.nodeValue || "");
+      if (dictHit && dictHit !== cur.nodeValue.trim()) {
+        const leading = (cur.nodeValue || "").match(/^\s*/)[0];
+        const trailing = (cur.nodeValue || "").match(/\s*$/)[0];
+        cur.nodeValue = leading + dictHit + trailing;
+        translatedTextNodes.add(cur);
+        continue;
+      }
+      let list = observedTextNodesMap.get(p);
+      if (!list) {
+        list = [];
+        observedTextNodesMap.set(p, list);
+        autoTextObserver.observe(p);
+      }
+      if (!list.includes(cur)) list.push(cur);
+    }
+
+    // 2. README / Markdown 长文档块级双语翻译（代码块严格保留原样）
     if (settings.enableReadmeAuto) {
-      selectors.push(
+      const mdSelectors = [
         ".markdown-body p",
         ".markdown-body li",
         ".markdown-body h1",
@@ -651,29 +739,37 @@
         ".markdown-body td",
         ".markdown-body th",
         ".markdown-body blockquote"
-      );
+      ].join(",");
+
+      document.querySelectorAll(mdSelectors).forEach((el) => {
+        if (el.dataset.ghzhAutoDone || el.dataset.ghzhObserved) return;
+        if (isInsideProtectedZone(el)) return;
+        // 如果 li 包含嵌套 ul/ol，只提取该 li 直接子节点文本进行原地翻译，不跳过
+        if (el.tagName === "LI" && el.querySelector("ul, ol")) {
+          for (const child of el.childNodes) {
+            if (child.nodeType === 3 && !translatedTextNodes.has(child)) {
+              const t = (child.nodeValue || "").trim();
+              if (looksTranslatableEnglish(t) && !IGNORED_DESC_RE.test(t)) {
+                let list = observedTextNodesMap.get(el);
+                if (!list) {
+                  list = [];
+                  observedTextNodesMap.set(el, list);
+                  autoTextObserver.observe(el);
+                }
+                if (!list.includes(child)) list.push(child);
+              }
+            }
+          }
+          el.dataset.ghzhObserved = "1";
+          return;
+        }
+        if (el.querySelector("p, div, ul, ol, table, pre")) return;
+        const text = (el.innerText || el.textContent || "").trim();
+        if (!looksTranslatableEnglish(text) || IGNORED_DESC_RE.test(text)) return;
+        el.dataset.ghzhObserved = "1";
+        autoTextObserver.observe(el);
+      });
     }
-
-    document.querySelectorAll(selectors.join(",")).forEach((el) => {
-      if (el.dataset.ghzhAutoDone || el.dataset.ghzhObserved) return;
-      if (isInsideProtectedZone(el)) return;
-      if (el.closest("[hidden], .d-none, .js-user-list-menu-content")) return;
-      // 跳过仓库名标题本身与仓库链接（英文 owner/repo 保留，中文标题已由外部卡片展示）
-      if (el.matches("h1, h2, h3") && el.querySelector("a") && parseRepoFullName(el.querySelector("a").getAttribute("href"))) return;
-      if (el.matches("a") && parseRepoFullName(el.getAttribute("href"))) return;
-      // 跳过文件树与用户名
-      if (el.closest(".react-directory-row-name-cell-large-screen, .react-directory-row-name-cell-small-screen, .vcard-names, #repo-title-component, [itemprop='author']")) return;
-      // 跳过包含子块级元素或复杂子节点的容器（README 正文允许含 kbd/code 行内标签）
-      const isMd = Boolean(el.closest(".markdown-body"));
-      if (el.querySelector(isMd ? "p, div, ul, ol, table, pre" : "p, div, ul, ol, table, pre, kbd")) return;
-
-      const text = (el.innerText || el.textContent || "").trim();
-      if (!looksTranslatableEnglish(text)) return;
-      if (IGNORED_DESC_RE.test(text)) return;
-
-      el.dataset.ghzhObserved = "1";
-      autoTextObserver.observe(el);
-    });
   }
 
   async function translateMarkdownBodies() {
