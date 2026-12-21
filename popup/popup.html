@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitHub 全中文视界</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="head">
+    <div class="brand">
+      <img src="../icons/icon48.png" alt="图标" class="logo" />
+      <div>
+        <h1>GitHub 全中文视界</h1>
+        <p class="sub">全站汉化 · 仓库外部中文用途导读</p>
+      </div>
+    </div>
+    <label class="switch" title="总开关">
+      <input type="checkbox" id="enabled" />
+      <span class="slider"></span>
+    </label>
+  </header>
+
+  <main class="body">
+    <section class="card">
+      <h2>功能开关</h2>
+      <label class="row">
+        <span>全站导航与界面实时汉化</span>
+        <input type="checkbox" id="enableUiTranslation" />
+      </label>
+      <label class="row">
+        <span>所见未收录英文自动翻译</span>
+        <input type="checkbox" id="enableFullAutoTranslate" />
+      </label>
+      <label class="row">
+        <span>仓库外部显示中文标题与用途卡片</span>
+        <input type="checkbox" id="enableRepoCards" />
+      </label>
+      <label class="row">
+        <span>进入仓库自动双语翻译说明文档</span>
+        <input type="checkbox" id="enableReadmeAuto" />
+      </label>
+      <div class="row">
+        <span>简介展示模式</span>
+        <select id="displayMode">
+          <option value="replace">简洁中文（推荐）</option>
+          <option value="bilingual">中英对照</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>翻译与总结引擎</h2>
+      <div class="row">
+        <span>引擎模式</span>
+        <select id="engine">
+          <option value="free">免配置免费翻译（开箱即用）</option>
+          <option value="llm">自定义大模型智能提炼（更地道）</option>
+        </select>
+      </div>
+
+      <div id="llmBox" class="llm-box hidden">
+        <label class="field">
+          <span>接口地址（兼容 OpenAI 格式）</span>
+          <input type="text" id="llmBaseUrl" placeholder="https://api.deepseek.com/v1" />
+        </label>
+        <label class="field">
+          <span>接口密钥（API Key）</span>
+          <input type="password" id="llmApiKey" placeholder="sk-..." />
+        </label>
+        <label class="field">
+          <span>模型名称</span>
+          <input type="text" id="llmModel" placeholder="deepseek-chat" />
+        </label>
+      </div>
+
+      <label class="field">
+        <span>GitHub 访问令牌（可选，避免无简介仓库限速）</span>
+        <input type="password" id="githubToken" placeholder="ghp_...（可留空）" />
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>本地缓存与共享</h2>
+      <div class="stats" id="cacheStats">正在统计本地缓存…</div>
+      <div class="btn-group">
+        <button type="button" id="btnExport" class="btn">导出中文库</button>
+        <button type="button" id="btnImport" class="btn">导入中文库</button>
+        <button type="button" id="btnClear" class="btn btn-danger">清空缓存</button>
+      </div>
+      <input type="file" id="importFile" accept=".json" class="hidden" />
+    </section>
+
+    <div class="footer-actions">
+      <button type="button" id="btnSave" class="btn btn-primary">保存设置并生效</button>
+      <div id="statusMsg" class="status"></div>
+    </div>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

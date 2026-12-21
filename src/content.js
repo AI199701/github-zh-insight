@@ -1,0 +1,828 @@
+// GitHub 全中文视界 - 页面实时汉化 + 仓库外部中文标题与用途卡片注入
+
+(() => {
+  const SKIP_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "CODE", "PRE", "KBD", "SAMP", "VAR",
+    "TEXTAREA", "INPUT", "SELECT", "OPTION", "SVG", "PATH", "CANVAS", "IMG"
+  ]);
+
+  const NON_REPO_FIRST_SEGMENTS = new Set([
+    "settings", "notifications", "explore", "trending", "topics", "collections",
+    "events", "sponsors", "marketplace", "pricing", "features", "enterprise",
+    "login", "signup", "join", "logout", "search", "pulls", "issues", "codespaces",
+    "stars", "orgs", "organizations", "new", "import", "about", "site", "security",
+    "customer-stories", "solutions", "team", "apps", "copilot", "dashboard",
+    "account", "watching", "sessions", "password_reset", "users", "gists"
+  ]);
+
+  let settings = {
+    enabled: true,
+    enableUiTranslation: true,
+    enableRepoCards: true,
+    enableReadmeAuto: true,
+    enableFullAutoTranslate: true,
+    displayMode: "replace"
+  };
+
+  let scanTimer = null;
+  let readmeTranslated = false;
+
+  function sendMsg(msg) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(msg, (resp) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(resp || { ok: false });
+          }
+        });
+      } catch (e) {
+        resolve({ ok: false, error: String(e) });
+      }
+    });
+  }
+
+  function isInsideProtectedZone(el) {
+    if (!el || el.nodeType !== 1) return false;
+    return Boolean(
+      el.closest(
+        ".ghzh-widget, .ghzh-dock, .ghzh-inline-badge, .blob-code, .blob-wrapper, .react-code-text, .highlight, pre, code, .js-file-line-container, [data-testid='code-cell']"
+      )
+    );
+  }
+
+  // ==================== 1. 全站界面导航与按钮词典汉化 ====================
+  function matchUiDict(raw) {
+    const t = raw.trim();
+    if (!t || t.length > 90) return null;
+    if (/^[\d\s,.\-+%:/#]+$/.test(t)) return null;
+    if (window.GHZH_UI_EXACT && Object.prototype.hasOwnProperty.call(window.GHZH_UI_EXACT, t)) {
+      return window.GHZH_UI_EXACT[t];
+    }
+    if (window.GHZH_UI_PATTERNS) {
+      for (const [re, rep] of window.GHZH_UI_PATTERNS) {
+        if (re.test(t)) return t.replace(re, rep);
+      }
+    }
+    return null;
+  }
+
+  function translateUiTree(root = document.body) {
+    if (!settings.enabled || !settings.enableUiTranslation || !root) return;
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p || SKIP_TAGS.has(p.tagName)) return NodeFilter.FILTER_REJECT;
+        if (isInsideProtectedZone(p)) return NodeFilter.FILTER_REJECT;
+        // 避免误翻代码仓库文件名和用户账号名
+        if (p.closest(".markdown-body, .react-directory-row-name-cell-large-screen, .react-directory-row-name-cell-small-screen, [data-testid='repo-name']")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+
+    const nodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) nodes.push(cur);
+
+    for (const n of nodes) {
+      const p = n.parentElement;
+      if (!p) continue;
+      const orig = n.nodeValue;
+      // 特殊处理顶部搜索框 "Type <kbd>/</kbd> to search"，避免把动词 Type 误译成“类型”
+      if (orig.trim() === "Type" && p.closest("qbsearch-input, [data-target='qbsearch-input.inputButton'], .AppHeader-search, button")) {
+        const sibText = (p.innerText || p.textContent || "").toLowerCase();
+        if (sibText.includes("search") || sibText.includes("搜索")) {
+          const leading = orig.match(/^\s*/)[0];
+          const trailing = orig.match(/\s*$/)[0];
+          n.nodeValue = leading + "按" + trailing;
+          continue;
+        }
+      }
+      const translated = matchUiDict(orig);
+      if (translated && translated !== orig.trim()) {
+        if (!p.dataset.ghzhOrigTitle) p.dataset.ghzhOrigTitle = orig.trim();
+        const leading = orig.match(/^\s*/)[0];
+        const trailing = orig.match(/\s*$/)[0];
+        n.nodeValue = leading + translated + trailing;
+      }
+    }
+
+    // 翻译悬浮提示（tool-tip / role="tooltip" / title / aria-label）
+    translateTooltipsAndMenus(root);
+
+    // 翻译常见输入框 placeholder
+    root.querySelectorAll("input[placeholder]").forEach((inp) => {
+      if (inp.dataset.ghzhPhDone) return;
+      const ph = inp.getAttribute("placeholder");
+      const hit = matchUiDict(ph || "");
+      if (hit) {
+        inp.dataset.ghzhPhDone = "1";
+        inp.setAttribute("placeholder", hit);
+      }
+    });
+
+    // 翻译 relative-time 相对时间（兼容 Shadow DOM 与原生 lang 属性）
+    root.querySelectorAll("relative-time").forEach((rt) => {
+      if (rt.getAttribute("lang") !== "zh-CN") {
+        rt.setAttribute("lang", "zh-CN");
+      }
+      if (rt.shadowRoot && rt.shadowRoot.textContent) {
+        const st = rt.shadowRoot.textContent.trim();
+        const hit = matchUiDict(st);
+        if (hit && hit !== st) rt.shadowRoot.textContent = hit;
+      } else {
+        const txt = (rt.textContent || "").trim();
+        const hit = matchUiDict(txt);
+        if (hit && hit !== txt) rt.textContent = hit;
+      }
+    });
+  }
+
+  // 专门处理悬浮提示（tool-tip、role=tooltip、title）和弹出下拉菜单（role=menu/menuitem/anchored-position）
+  function translateTooltipsAndMenus(root = document.body) {
+    if (!settings.enabled || !root) return;
+
+    const tipNodes = root.querySelectorAll(
+      "tool-tip, [role='tooltip'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='menu'] span, [role='menu'] a, [role='listbox'] span, anchored-position span, anchored-position a"
+    );
+    tipNodes.forEach((el) => {
+      if (isInsideProtectedZone(el)) return;
+      if (el.childElementCount > 0) return;
+      const raw = (el.textContent || "").trim();
+      if (!raw || raw.length > 120) return;
+      const dictHit = matchUiDict(raw);
+      if (dictHit && dictHit !== raw) {
+        el.textContent = dictHit;
+        el.dataset.ghzhTipDone = "1";
+        return;
+      }
+      if (settings.enableFullAutoTranslate && !el.dataset.ghzhTipDone && looksTranslatableEnglish(raw)) {
+        el.dataset.ghzhTipDone = "1";
+        sendMsg({ type: "TRANSLATE_TEXT", text: raw }).then((resp) => {
+          if (resp.ok && resp.translated && resp.translated !== raw) {
+            el.textContent = resp.translated;
+          }
+        });
+      }
+    });
+
+    // 原生 title 属性悬浮提示词典替换
+    root.querySelectorAll("[title]").forEach((el) => {
+      if (isInsideProtectedZone(el) || el.dataset.ghzhTitleAttrDone) return;
+      const raw = (el.getAttribute("title") || "").trim();
+      if (!raw || raw.length > 120) return;
+      const hit = matchUiDict(raw);
+      if (hit && hit !== raw) {
+        el.setAttribute("title", hit);
+        el.dataset.ghzhTitleAttrDone = "1";
+      }
+    });
+  }
+
+  // ==================== 2. 仓库识别与外部中文标题/用途卡片注入 ====================
+  function parseRepoFullName(href) {
+    if (!href) return null;
+    try {
+      const u = new URL(href, location.origin);
+      if (u.origin !== "https://github.com") return null;
+      const parts = u.pathname.replace(/^\/+|\/+$/g, "").split("/");
+      if (parts.length !== 2) return null;
+      const [owner, repo] = parts;
+      if (!owner || !repo) return null;
+      if (NON_REPO_FIRST_SEGMENTS.has(owner.toLowerCase())) return null;
+      if (repo.includes(".") && /\.(png|jpg|svg|css|js|ico)$/i.test(repo)) return null;
+      return `${owner}/${repo}`;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  const IGNORED_DESC_RE =
+    /there was an error while loading|something went wrong|please reload this page|加载时出错|请重新加载此页面|unable to load/i;
+
+  function isValidDescEl(el) {
+    if (!el) return false;
+    if (
+      el.closest(
+        ".ghzh-widget, details, details-menu, details-dialog, include-fragment, dialog, modal-dialog, [hidden], .d-none, .js-toggler-container, .js-social-form, .js-user-list-menu-content, [role='menu'], [role='dialog']"
+      )
+    ) {
+      return false;
+    }
+    const txt = (el.innerText || el.textContent || "").trim();
+    if (!txt || txt.length < 2) return false;
+    if (IGNORED_DESC_RE.test(txt)) return false;
+    return true;
+  }
+
+  function extractCardDescAndTopics(container) {
+    if (!container) return { pageDesc: "", descEl: null, topics: [] };
+    let pageDesc = "";
+    let descEl = null;
+    // 严格按优先级查找真实仓库简介，绝不误抓登录态“星标分组下拉菜单”里的隐藏报错文案
+    const descSelectors = [
+      "p[itemprop='description']",
+      "[data-testid='repo-description']",
+      ".search-match",
+      "p.col-9",
+      "p.f4.my-3",
+      "p.d-inline-block.color-fg-muted",
+      "p.color-fg-muted"
+    ];
+    for (const sel of descSelectors) {
+      const candidates = container.querySelectorAll(sel);
+      for (const el of candidates) {
+        if (isValidDescEl(el)) {
+          pageDesc = (el.innerText || el.textContent || "").trim();
+          descEl = el;
+          break;
+        }
+      }
+      if (pageDesc) break;
+    }
+    const topics = [];
+    container.querySelectorAll("a.topic-tag, a[data-octo-click='topic_click']").forEach((a) => {
+      if (a.closest("details, details-menu, [hidden]")) return;
+      const t = (a.innerText || "").trim();
+      if (t) topics.push(t);
+    });
+    return { pageDesc, descEl, topics };
+  }
+
+  function renderRepoWidget(hostEl, fullName, mode, data, isLoading = false, anchorEl = null, origDescEl = null) {
+    let widget = hostEl.querySelector(`.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`);
+    if (!widget) {
+      widget = document.createElement(mode === "compact" ? "span" : "div");
+      widget.className = `ghzh-widget ghzh-mode-${mode}`;
+      widget.dataset.repo = fullName;
+      if (mode !== "compact" && anchorEl && anchorEl.parentElement) {
+        anchorEl.insertAdjacentElement("afterend", widget);
+      } else {
+        hostEl.appendChild(widget);
+      }
+    }
+
+    if (isLoading) {
+      widget.innerHTML = `<span class="ghzh-loading">正在解析中文用途…</span>`;
+      return widget;
+    }
+
+    const cat = data.category || "开源项目";
+    const title = data.zhTitle || fullName;
+    const summary = data.zhSummary || "";
+
+    if (mode === "compact") {
+      widget.title = `${fullName}\n用途：${summary || title}`;
+      widget.innerHTML = `<span class="ghzh-pill-title">${escapeHtml(title)}</span>`;
+      return widget;
+    }
+
+    // 在纯中文模式下，如果卡片已经给出中文用途，隐藏下方原始英文简介（保留原中文简介以避免重复）
+    const origIsChinese = data.rawDesc && /[\u4e00-\u9fff]/.test(data.rawDesc) && (data.rawDesc.match(/[\u4e00-\u9fff]/g) || []).length / Math.max(1, data.rawDesc.length) >= 0.35;
+    if (origDescEl) {
+      if (settings.displayMode === "replace" && summary && !origIsChinese) {
+        origDescEl.classList.add("ghzh-hidden-orig");
+      } else {
+        origDescEl.classList.remove("ghzh-hidden-orig");
+      }
+    }
+
+    const origLine =
+      settings.displayMode === "bilingual" && data.rawDesc && !origIsChinese
+        ? `<div class="ghzh-raw-desc">原文：${escapeHtml(data.rawDesc)}</div>`
+        : "";
+
+    const isDuplicateChinese =
+      data.rawDesc &&
+      summary &&
+      data.rawDesc.trim() === summary.trim() &&
+      /[\u4e00-\u9fff]/.test(data.rawDesc);
+
+    const summaryHtml =
+      summary && !isDuplicateChinese ? `<div class="ghzh-summary">${escapeHtml(summary)}</div>` : "";
+
+    widget.innerHTML = `
+      <div class="ghzh-card-top">
+        <span class="ghzh-cat">${escapeHtml(cat)}</span>
+        <span class="ghzh-title">${escapeHtml(title)}</span>
+        <span class="ghzh-actions">
+          <button type="button" class="ghzh-btn-mini" data-act="edit" title="自定义中文备注">改名</button>
+          <button type="button" class="ghzh-btn-mini" data-act="refresh" title="重新翻译总结">刷新</button>
+        </span>
+      </div>
+      ${summaryHtml}
+      ${origLine}
+    `;
+
+    widget.querySelector("[data-act='edit']")?.addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const newTitle = prompt(`为 ${fullName} 设置中文标题：`, data.zhTitle || "");
+      if (newTitle === null) return;
+      const newSummary = prompt(`为 ${fullName} 设置一句话中文用途：`, data.zhSummary || "");
+      if (newSummary === null) return;
+      const resp = await sendMsg({
+        type: "SAVE_CUSTOM_REPO",
+        payload: { fullName, zhTitle: newTitle.trim(), zhSummary: newSummary.trim(), category: data.category }
+      });
+      if (resp.ok) renderRepoWidget(hostEl, fullName, mode, resp.data, false, anchorEl, origDescEl);
+    });
+
+    widget.querySelector("[data-act='refresh']")?.addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      renderRepoWidget(hostEl, fullName, mode, data, true, anchorEl, origDescEl);
+      const resp = await sendMsg({
+        type: "ANALYZE_REPO",
+        payload: { fullName, pageDesc: data.rawDesc || "", forceRefresh: true }
+      });
+      if (resp.ok) renderRepoWidget(hostEl, fullName, mode, resp.data, false, anchorEl, origDescEl);
+    });
+
+    return widget;
+  }
+
+  function escapeHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function processRepoTarget(hostEl, fullName, mode, pageDesc, topics, anchorEl = null, descEl = null) {
+    if (!hostEl || hostEl.dataset.ghzhRepoProcessed === fullName) return;
+    hostEl.dataset.ghzhRepoProcessed = fullName;
+
+    renderRepoWidget(hostEl, fullName, mode, {}, true, anchorEl, descEl);
+    const resp = await sendMsg({
+      type: "ANALYZE_REPO",
+      payload: { fullName, pageDesc, topics }
+    });
+    if (resp.ok && resp.data) {
+      renderRepoWidget(hostEl, fullName, mode, resp.data, false, anchorEl, descEl);
+    } else {
+      const w = hostEl.querySelector(`.ghzh-widget[data-repo="${CSS.escape(fullName)}"]`);
+      if (w) w.remove();
+      delete hostEl.dataset.ghzhRepoProcessed;
+    }
+  }
+
+  function findRepoLinkInCard(card) {
+    // 严格按标题优先级查找仓库链接，避免误匹配 Star/Login 等操作链接
+    const prioritySelectors = [
+      "h3 a[href]",
+      "h2 a[href]",
+      "h1 a[href]",
+      "a[itemprop='name codeRepository']",
+      ".search-title a[href]",
+      "a[href]"
+    ];
+    for (const sel of prioritySelectors) {
+      const links = card.querySelectorAll(sel);
+      for (const a of links) {
+        if (a.closest(".ghzh-widget")) continue;
+        const fullName = parseRepoFullName(a.getAttribute("href"));
+        if (fullName) return { link: a, fullName };
+      }
+    }
+    return null;
+  }
+
+  function scanRepoCards() {
+    if (!settings.enabled || !settings.enableRepoCards) return;
+
+    const candidates = [];
+    const seenReposOnPage = new Set();
+
+    // A. 星标页、个人仓库列表、趋势榜、Explore 卡片、置顶卡片、搜索结果（使用语义选择器，兼容 GitHub class 变更）
+    const cardContainers = document.querySelectorAll(
+      [
+        "article.Box-row",
+        "div.pinned-item-list-item",
+        "li[itemprop='owns']",
+        "#user-repositories-list li",
+        "[data-testid='results-list'] > div",
+        "div.col-12.border-bottom",
+        "li.col-12.border-bottom"
+      ].join(",")
+    );
+
+    cardContainers.forEach((card) => {
+      if (card.closest("aside, .dashboard-sidebar")) return;
+      const found = findRepoLinkInCard(card);
+      if (!found) return;
+      const { link, fullName } = found;
+      const heading = link.closest("h1, h2, h3, h4, .search-title") || link.parentElement;
+      const anchorEl = heading?.parentElement && heading.parentElement !== card ? heading.parentElement : heading;
+      const { pageDesc, descEl, topics } = extractCardDescAndTopics(card);
+      seenReposOnPage.add(fullName);
+      candidates.push({ hostEl: card, anchorEl, descEl, fullName, mode: "card", pageDesc, topics });
+    });
+
+    // A2. 兜底扫描：如果某些页面列表改版未命中上述容器，直接从主内容区 h2/h3 仓库标题链接回溯卡片
+    document.querySelectorAll("main h2 a[href], main h3 a[href]").forEach((link) => {
+      if (link.closest(".ghzh-widget, .markdown-body, #repository-container-header")) return;
+      const fullName = parseRepoFullName(link.getAttribute("href"));
+      if (!fullName || seenReposOnPage.has(fullName)) return;
+      const card = link.closest("article, li, div.border-bottom, div.Box-row, div.Box") || link.parentElement?.parentElement;
+      if (!card) return;
+      const heading = link.closest("h2, h3") || link.parentElement;
+      const anchorEl = heading?.parentElement && heading.parentElement !== card ? heading.parentElement : heading;
+      const { pageDesc, descEl, topics } = extractCardDescAndTopics(card);
+      seenReposOnPage.add(fullName);
+      candidates.push({ hostEl: card, anchorEl, descEl, fullName, mode: "card", pageDesc, topics });
+    });
+
+    // B. 首页左侧“常用仓库”列表 / 推荐仓库（紧凑行）
+    document
+      .querySelectorAll("aside a[href], .dashboard-sidebar a[href], [aria-label='Explore repositories'] a[href]")
+      .forEach((link) => {
+        if (link.closest(".ghzh-widget")) return;
+        const fullName = parseRepoFullName(link.getAttribute("href"));
+        if (!fullName) return;
+        const li = link.closest("li, div.py-2") || link.parentElement;
+        if (!li || li.querySelector(".ghzh-widget")) return;
+        candidates.push({ hostEl: li, fullName, mode: "compact", pageDesc: "", topics: [] });
+      });
+
+    // C. 仓库详情页顶部标题栏（兼容传统布局与新版 React 布局，直接在顶部渲染中文标题 + 一句话用途）
+    const pathParts = location.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    if (pathParts.length >= 2 && !NON_REPO_FIRST_SEGMENTS.has(pathParts[0].toLowerCase())) {
+      const repoHeader =
+        document.querySelector("#repository-container-header") ||
+        document.querySelector("#repo-title-component")?.closest("div") ||
+        document.querySelector("main [class*='TitleHeader']") ||
+        document.querySelector("main .Layout-main") ||
+        document.querySelector("main");
+      if (repoHeader) {
+        const fullName = `${pathParts[0]}/${pathParts[1]}`;
+        const aboutEl = document.querySelector(".BorderGrid-cell p, p[class*='description__'], p.f4.my-3");
+        const aboutDesc = isValidDescEl(aboutEl) ? (aboutEl.innerText || "").trim() : "";
+        const topics = Array.from(document.querySelectorAll(".BorderGrid-cell a.topic-tag, a.topic-tag")).map((a) =>
+          (a.innerText || "").trim()
+        );
+        const topAnchor = repoHeader.matches("main") ? repoHeader.firstElementChild : null;
+        processRepoTarget(repoHeader, fullName, "card", aboutDesc, topics, topAnchor, null);
+      }
+    }
+
+    // 去重并优先处理可见区域
+    const seenHosts = new Set();
+    for (const c of candidates) {
+      if (!c.hostEl || seenHosts.has(c.hostEl)) continue;
+      seenHosts.add(c.hostEl);
+      observeAndProcess(c);
+    }
+  }
+
+  const intersectionMap = new WeakMap();
+  const repoObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const item = intersectionMap.get(entry.target);
+        if (item) {
+          repoObserver.unobserve(entry.target);
+          intersectionMap.delete(entry.target);
+          processRepoTarget(item.hostEl, item.fullName, item.mode, item.pageDesc, item.topics, item.anchorEl || null, item.descEl || null);
+        }
+      }
+    },
+    { rootMargin: "220px 0px" }
+  );
+
+  function observeAndProcess(item) {
+    if (item.hostEl.dataset.ghzhRepoProcessed === item.fullName) return;
+    if (intersectionMap.has(item.hostEl)) return;
+    intersectionMap.set(item.hostEl, item);
+    repoObserver.observe(item.hostEl);
+  }
+
+  // ==================== 2.5 仓库文件树文件夹/关键文件中文用途注释 ====================
+  function matchDirHint(name) {
+    if (!name || !window.GHZH_DIR_HINTS) return null;
+    const raw = name.trim().replace(/\/+$/, "");
+    const lower = raw.toLowerCase();
+    if (window.GHZH_DIR_HINTS[lower]) return window.GHZH_DIR_HINTS[lower];
+    // 处理多级折叠目录如 ".agents/plugins" -> 依次匹配每段或末段
+    if (lower.includes("/")) {
+      const parts = lower.split("/").filter(Boolean);
+      const hints = parts.map((p) => window.GHZH_DIR_HINTS[p]).filter(Boolean);
+      if (hints.length) return hints[hints.length - 1];
+    }
+    // 规则兜底匹配常见后缀/前缀
+    if (/-plugin$/i.test(lower)) return `${raw.replace(/^\./, "").replace(/-plugin$/i, "")} 插件目录`;
+    if (/-ts$|-js$/i.test(lower)) return "TypeScript/JS SDK 实现";
+    if (/-py$|-python$/i.test(lower)) return "Python SDK 实现";
+    if (/-sdk$/i.test(lower)) return "软件开发工具包 (SDK)";
+    if (/-mcp$/i.test(lower)) return "MCP 服务模块";
+    if (/-cli$/i.test(lower)) return "命令行工具模块";
+    if (/\.github/i.test(lower)) return "GitHub 自动化配置";
+    if (/^docker/i.test(lower)) return "容器化部署配置";
+    return null;
+  }
+
+  function annotateFileTree() {
+    if (!settings.enabled || !settings.enableUiTranslation) return;
+    const nameCells = document.querySelectorAll(
+      ".react-directory-row-name-cell-large-screen .react-directory-truncate, .react-directory-row-name-cell-small-screen .react-directory-truncate"
+    );
+    nameCells.forEach((cell) => {
+      if (cell.dataset.ghzhDirAnnotated) return;
+      const link = cell.querySelector("a[href]");
+      if (!link) return;
+      const name = (link.textContent || "").trim();
+      const hint = matchDirHint(name);
+      cell.dataset.ghzhDirAnnotated = "1";
+      if (!hint) return;
+      const badge = document.createElement("span");
+      badge.className = "ghzh-dir-hint";
+      badge.textContent = hint;
+      cell.appendChild(badge);
+    });
+  }
+
+  // ==================== 3. 全页所见英文自动兜底翻译（按钮/简介/议题/文档正文） ====================
+  let fullBatchQueue = [];
+  let fullBatchTimer = null;
+
+  function looksTranslatableEnglish(text) {
+    const t = (text || "").trim();
+    if (!t || t.length < 3 || t.length > 1500) return false;
+    if (!/[A-Za-z]{2,}/.test(t)) return false;
+    // 跳过看起来像 URL、命令、纯代码符号、文件名、版本号的文本
+    if (/^(https?:\/\/|git@|npm |pnpm |pip |python |node |docker |curl |v?\d+\.\d+)/i.test(t)) return false;
+    if (/^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(t)) return false;
+    if (/^[a-z0-9_.-]+\.(js|ts|mjs|cjs|py|go|rs|java|cpp|c|h|md|json|yml|yaml|toml|xml|html|css|sh|bat|exe|zip|crx|png|jpg|svg)$/i.test(t)) return false;
+    const zh = (t.match(/[\u4e00-\u9fff]/g) || []).length;
+    if (zh / t.length >= 0.35) return false;
+    return true;
+  }
+
+  async function flushFullTranslateBatch() {
+    fullBatchTimer = null;
+    if (fullBatchQueue.length === 0) return;
+    const items = fullBatchQueue.splice(0, 12);
+    if (fullBatchQueue.length > 0) {
+      fullBatchTimer = setTimeout(flushFullTranslateBatch, 100);
+    }
+    const texts = items.map((x) => x.text);
+    const resp = await sendMsg({ type: "TRANSLATE_BATCH", texts });
+    if (!resp.ok || !Array.isArray(resp.translated)) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const { el, text, mode } = items[i];
+      const tr = (resp.translated[i] || "").trim();
+      if (!tr || tr === text) continue;
+      if (mode === "replace" && el.childElementCount === 0) {
+        if (!el.dataset.ghzhOrigText) el.dataset.ghzhOrigText = text;
+        el.textContent = tr;
+      } else {
+        if (el.querySelector(":scope > .ghzh-md-trans")) continue;
+        const div = document.createElement("div");
+        div.className = "ghzh-md-trans";
+        div.textContent = tr;
+        el.appendChild(div);
+      }
+    }
+  }
+
+  const autoTextObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const el = entry.target;
+        autoTextObserver.unobserve(el);
+        if (el.dataset.ghzhAutoDone) continue;
+        const text = (el.innerText || el.textContent || "").trim();
+        if (!looksTranslatableEnglish(text)) continue;
+        el.dataset.ghzhAutoDone = "1";
+        const isMarkdown = Boolean(el.closest(".markdown-body"));
+        const mode = isMarkdown && settings.displayMode === "bilingual" ? "bilingual" : (el.childElementCount === 0 && !isMarkdown ? "replace" : (settings.displayMode === "replace" && el.childElementCount === 0 ? "replace" : "bilingual"));
+        fullBatchQueue.push({ el, text, mode });
+      }
+      if (fullBatchQueue.length > 0 && !fullBatchTimer) {
+        fullBatchTimer = setTimeout(() => {
+          fullBatchTimer = null;
+          flushFullTranslateBatch();
+        }, 120);
+      }
+    },
+    { rootMargin: "200px 0px" }
+  );
+
+  function scanVisibleEnglishElements() {
+    if (!settings.enabled || !settings.enableFullAutoTranslate) return;
+
+    const selectors = [
+      // 仓库 About 简介、议题/PR 标题、Release 标题、首页/发现页英文文案、按钮、抽屉与菜单
+      ".BorderGrid-cell p",
+      ".Layout-sidebar p",
+      "aside p",
+      "main p:not(.ghzh-hidden-orig)",
+      "main h1, main h2, main h3, main h4",
+      "main button, main label, main th",
+      "a.Link--primary.v-align-middle",
+      ".js-issue-title",
+      ".markdown-title",
+      ".release-header a",
+      ".blankslate h3, .blankslate p",
+      "header nav a, header button, header span, .UnderlineNav-item span, .subnav-item",
+      "dialog span, dialog a, dialog button, dialog h1, dialog h2, dialog h3, dialog p",
+      "[role='dialog'] span, [role='dialog'] a, [role='dialog'] button",
+      "[role='menu'] span, [role='menu'] a, [role='menuitem'], anchored-position span, anchored-position a",
+      "nav [class*='ActionListItem-label'], aside [class*='ActionListItem-label'], [role='dialog'] [class*='ActionListItem-label']"
+    ];
+
+    if (settings.enableReadmeAuto) {
+      selectors.push(
+        ".markdown-body p",
+        ".markdown-body li",
+        ".markdown-body h1",
+        ".markdown-body h2",
+        ".markdown-body h3",
+        ".markdown-body h4",
+        ".markdown-body td",
+        ".markdown-body th",
+        ".markdown-body blockquote"
+      );
+    }
+
+    document.querySelectorAll(selectors.join(",")).forEach((el) => {
+      if (el.dataset.ghzhAutoDone || el.dataset.ghzhObserved) return;
+      if (isInsideProtectedZone(el)) return;
+      if (el.closest("[hidden], .d-none, .js-user-list-menu-content")) return;
+      // 跳过仓库名标题本身与仓库链接（英文 owner/repo 保留，中文标题已由外部卡片展示）
+      if (el.matches("h1, h2, h3") && el.querySelector("a") && parseRepoFullName(el.querySelector("a").getAttribute("href"))) return;
+      if (el.matches("a") && parseRepoFullName(el.getAttribute("href"))) return;
+      // 跳过文件树与用户名
+      if (el.closest(".react-directory-row-name-cell-large-screen, .react-directory-row-name-cell-small-screen, .vcard-names, #repo-title-component, [itemprop='author']")) return;
+      // 跳过包含子块级元素或复杂子节点的容器（README 正文允许含 kbd/code 行内标签）
+      const isMd = Boolean(el.closest(".markdown-body"));
+      if (el.querySelector(isMd ? "p, div, ul, ol, table, pre" : "p, div, ul, ol, table, pre, kbd")) return;
+
+      const text = (el.innerText || el.textContent || "").trim();
+      if (!looksTranslatableEnglish(text)) return;
+      if (IGNORED_DESC_RE.test(text)) return;
+
+      el.dataset.ghzhObserved = "1";
+      autoTextObserver.observe(el);
+    });
+  }
+
+  async function translateMarkdownBodies() {
+    const blocks = document.querySelectorAll(
+      ".markdown-body p, .markdown-body li, .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body blockquote"
+    );
+    const items = [];
+    for (const el of blocks) {
+      if (el.dataset.ghzhMdDone || el.dataset.ghzhAutoDone || el.closest("pre, code, table")) continue;
+      const text = (el.innerText || "").trim();
+      if (!looksTranslatableEnglish(text)) continue;
+      el.dataset.ghzhMdDone = "1";
+      el.dataset.ghzhAutoDone = "1";
+      items.push({ el, text });
+    }
+    for (let i = 0; i < items.length; i += 10) {
+      const slice = items.slice(i, i + 10);
+      const resp = await sendMsg({ type: "TRANSLATE_BATCH", texts: slice.map((x) => x.text) });
+      if (resp.ok && Array.isArray(resp.translated)) {
+        slice.forEach((it, idx) => {
+          const tr = (resp.translated[idx] || "").trim();
+          if (tr && tr !== it.text && !it.el.querySelector(":scope > .ghzh-md-trans")) {
+            const div = document.createElement("div");
+            div.className = "ghzh-md-trans";
+            div.textContent = tr;
+            it.el.appendChild(div);
+          }
+        });
+      }
+    }
+    readmeTranslated = true;
+    return items.length;
+  }
+
+  // ==================== 4. 页面右下角悬浮快捷栏 ====================
+  function ensureFloatingDock() {
+    if (document.querySelector(".ghzh-dock")) return;
+    const dock = document.createElement("div");
+    dock.className = "ghzh-dock";
+    dock.innerHTML = `
+      <span class="ghzh-dock-dot"></span>
+      <span class="ghzh-dock-label">中文视界</span>
+      <button type="button" class="ghzh-dock-btn" data-act="toggle-enable"></button>
+      <button type="button" class="ghzh-dock-btn" data-act="translate-readme">翻译正文</button>
+    `;
+    document.body.appendChild(dock);
+
+    const toggleBtn = dock.querySelector("[data-act='toggle-enable']");
+    const readmeBtn = dock.querySelector("[data-act='translate-readme']");
+
+    function syncDock() {
+      toggleBtn.textContent = settings.enabled ? "已开启" : "已暂停";
+      dock.classList.toggle("ghzh-dock-off", !settings.enabled);
+    }
+    syncDock();
+
+    toggleBtn.addEventListener("click", async () => {
+      const next = !settings.enabled;
+      await sendMsg({ type: "SAVE_SETTINGS", settings: { enabled: next } });
+      location.reload();
+    });
+
+    readmeBtn.addEventListener("click", async () => {
+      readmeBtn.textContent = "翻译中…";
+      readmeBtn.disabled = true;
+      await translateMarkdownBodies();
+      readmeBtn.textContent = "已翻译正文";
+      readmeBtn.disabled = false;
+    });
+  }
+
+  function scheduleScan() {
+    if (scanTimer) clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => {
+      translateUiTree(document.body);
+      annotateFileTree();
+      scanRepoCards();
+      scanVisibleEnglishElements();
+    }, 180);
+  }
+
+  async function bootstrap() {
+    const resp = await sendMsg({ type: "GET_SETTINGS" });
+    if (resp.ok && resp.settings) settings = resp.settings;
+
+    ensureFloatingDock();
+    if (!settings.enabled) return;
+
+    scheduleScan();
+
+    // 监听 GitHub SPA (Turbo) 路由切换与动态 DOM 变化
+    document.addEventListener("turbo:load", () => {
+      readmeTranslated = false;
+      scheduleScan();
+    });
+    document.addEventListener("turbo:render", scheduleScan);
+    document.addEventListener("pjax:end", scheduleScan);
+
+    // 鼠标移入按钮/链接时即时检查并翻译其关联的 tool-tip 或 title 悬浮说明
+    document.addEventListener(
+      "pointerenter",
+      (ev) => {
+        if (!settings.enabled || !settings.enableFullAutoTranslate) return;
+        const target = ev.target && ev.target.nodeType === 1 ? ev.target : null;
+        if (!target || isInsideProtectedZone(target)) return;
+        const titleAttr = (target.getAttribute && target.getAttribute("title") || "").trim();
+        if (titleAttr && !target.dataset.ghzhTitleAttrDone && looksTranslatableEnglish(titleAttr)) {
+          target.dataset.ghzhTitleAttrDone = "1";
+          const hit = matchUiDict(titleAttr);
+          if (hit) {
+            target.setAttribute("title", hit);
+          } else {
+            sendMsg({ type: "TRANSLATE_TEXT", text: titleAttr }).then((resp) => {
+              if (resp.ok && resp.translated) target.setAttribute("title", resp.translated);
+            });
+          }
+        }
+        const tipId = target.getAttribute && target.getAttribute("aria-labelledby");
+        if (tipId) {
+          const tipEl = document.getElementById(tipId);
+          if (tipEl && tipEl.tagName === "TOOL-TIP") translateTooltipsAndMenus(tipEl.parentElement || document.body);
+        }
+      },
+      true
+    );
+
+    const mo = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.addedNodes && m.addedNodes.length > 0) {
+          const first = m.addedNodes[0];
+          if (first.nodeType === 1 && first.classList?.contains("ghzh-widget")) continue;
+          scheduleScan();
+          break;
+        }
+      }
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+
+  chrome.storage.onChanged.addListener((changes) => {
+    if (changes.settings && changes.settings.newValue) {
+      settings = { ...settings, ...changes.settings.newValue };
+      scheduleScan();
+    }
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootstrap);
+  } else {
+    bootstrap();
+  }
+})();
