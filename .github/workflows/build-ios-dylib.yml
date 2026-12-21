@@ -35,6 +35,8 @@ jobs:
             -install_name @rpath/GitHubZHInsight.dylib \
             -framework Foundation \
             -framework UIKit \
+            -framework CoreGraphics \
+            -framework QuartzCore \
             -framework WebKit \
             ios-tweak/src/GHZHDict.m \
             ios-tweak/src/GHZHTranslator.m \
