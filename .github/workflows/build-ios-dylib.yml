@@ -1,0 +1,71 @@
+name: Build iOS TrollStore Dylib (arm64)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios-tweak/**'
+      - '.github/workflows/build-ios-dylib.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dylib:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile arm64 iOS dylib (Zero Substrate Dependency)
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "Using iOS SDK: $SDK_PATH"
+          mkdir -p ios-tweak/build
+
+          xcrun --sdk iphoneos clang \
+            -arch arm64 \
+            -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=14.0 \
+            -dynamiclib \
+            -fobjc-arc \
+            -O2 \
+            -Wall \
+            -install_name @rpath/GitHubZHInsight.dylib \
+            -framework Foundation \
+            -framework UIKit \
+            -framework WebKit \
+            ios-tweak/src/GHZHDict.m \
+            ios-tweak/src/GHZHTranslator.m \
+            ios-tweak/src/GHZHUIHook.m \
+            ios-tweak/src/GHZHPanel.m \
+            ios-tweak/src/GHZHEntry.m \
+            -o ios-tweak/build/GitHubZHInsight-iOS-arm64.dylib
+
+      - name: Ad-hoc Sign & Verify Mach-O Binary
+        run: |
+          DYLIB="ios-tweak/build/GitHubZHInsight-iOS-arm64.dylib"
+          codesign -f -s - "$DYLIB"
+          file "$DYLIB"
+          lipo -info "$DYLIB"
+          otool -L "$DYLIB"
+          codesign -dv --verbose=2 "$DYLIB"
+
+          # Assert zero Substrate/ElleKit/Cydia external dependencies (TrollFools ready)
+          if otool -L "$DYLIB" | grep -iE "substrate|ellekit|cydia|substitute"; then
+            echo "ERROR: Unexpected jailbreak framework dependency!"
+            exit 1
+          fi
+          echo "VERIFIED: Pure arm64 Mach-O dylib with zero jailbreak framework dependencies."
+
+          cd ios-tweak/build
+          zip -r GitHubZHInsight-iOS-arm64.dylib.zip GitHubZHInsight-iOS-arm64.dylib
+
+      - name: Upload Dylib Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitHubZHInsight-iOS-arm64-dylib
+          path: |
+            ios-tweak/build/GitHubZHInsight-iOS-arm64.dylib
+            ios-tweak/build/GitHubZHInsight-iOS-arm64.dylib.zip

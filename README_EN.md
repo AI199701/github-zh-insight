@@ -27,7 +27,7 @@ Built purely with standard Web APIs (Manifest V3, zero OS-specific native binari
   - Tested on: Google Chrome, Microsoft Edge, ego (lite)
   - Compatible with: Brave, Arc, Vivaldi, and other Chromium-based browsers
 - **Android**: Works on any Android browser that supports loading standard Chromium extensions (`.crx` / `.zip`), such as Kiwi Browser, Mises, Lemur, or Edge Canary.
-- **iOS**: Not directly supported in this release due to iOS WebKit extension constraints.
+- **iOS (TrollStore)**: A standalone zero-dependency `arm64` `.dylib` tweak (`GitHubZHInsight-iOS-arm64.dylib`) is included for injection into the official GitHub iOS app via **TrollFools** or IPA injection. See [ios-tweak/README.md](./ios-tweak/README.md).
 
 ---
 

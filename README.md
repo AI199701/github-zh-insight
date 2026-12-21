@@ -27,7 +27,7 @@
   - 实测支持：Google Chrome、Microsoft Edge、ego (lite)
   - 同样兼容：Brave、Arc、Vivaldi 等所有 Chromium 内核浏览器
 - **安卓移动端（Android）**：可在任意支持加载标准 Chromium 扩展（`.crx` 或 `.zip`）的手机浏览器中安装使用（如 Kiwi Browser、Mises、狐猴浏览器、Edge Canary 等）。
-- **iOS 说明**：受限于 iOS 系统浏览器内核机制，本版暂不直接支持 iOS 端。
+- **iOS 巨魔版（TrollStore）**：已提供独立零依赖 `arm64` 动态库 `GitHubZHInsight-iOS-arm64.dylib`，支持通过 **TrollFools** 或 IPA 注入直接用于官方 GitHub iOS App，详见 [iOS 巨魔版说明](./ios-tweak/README.md)。
 
 ---
 

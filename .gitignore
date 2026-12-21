@@ -1,6 +1,8 @@
 ﻿*.pem
 *.crx
 *.zip
+ios-tweak/build/
 .DS_Store
 Thumbs.db
+
 
