@@ -47,7 +47,7 @@
     if (!el || el.nodeType !== 1) return false;
     return Boolean(
       el.closest(
-        ".ghzh-widget, .ghzh-dock, .ghzh-inline-badge, .ghzh-dir-hint, .blob-code, .blob-wrapper, .react-code-text, .highlight, pre, code, .js-file-line-container, [data-testid='code-cell'], .QueryBuilder, [class*='QueryBuilder'], [class*='SearchInput'], [role='combobox'], [contenteditable='true'], [data-testid*='search'], [data-testid*='filter-input']"
+        ".ghzh-widget, .ghzh-dock, .ghzh-inline-badge, .ghzh-dir-hint, .blob-code, .blob-wrapper, .react-code-text, .highlight, pre, code, .js-file-line-container, [data-testid='code-cell'], .QueryBuilder, [class*='QueryBuilder'], [class*='SearchInput'], [role='combobox'], [contenteditable='true'], [data-testid='search-input'], [data-testid='query-builder-test'], [data-testid*='filter-input']"
       )
     );
   }
